@@ -1,0 +1,21 @@
+import {isDeepStrictEqual} from 'node:util';
+import {AuditEvent} from '../models/audit-event.js';
+const fields={
+ product:['sku','name','category','brand','purchasePaise','retailPaise','wholesalePaise','stock','piecesPerCase','archived'],
+ staff:['name','role','active'],
+ stock:['productId','delta','reason','reference'],
+ security:['emailOtpEnabled']
+};
+export function auditChanges(resourceType,before,after){
+ const allowed=fields[resourceType];
+ if(!allowed) throw new Error('Audit field policy missing');
+ return allowed.flatMap(field=>{
+ const a=before?.[field]??null,b=after?.[field]??null;
+ return isDeepStrictEqual(a,b)?[]:[{field,before:a,after:b}];
+ });
+}
+export async function recordAudit({tenantId,actorId,action,resourceType,resourceId,outcome,requestId,before,after,session}){
+ const changes=auditChanges(resourceType,before,after);
+ const [event]=await AuditEvent.create([{tenantId,actorId,action,resourceType,resourceId,outcome,requestId,changes}],{session});
+ return event;
+}
