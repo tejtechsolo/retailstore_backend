@@ -7,6 +7,7 @@ const schema=new mongoose.Schema({
  resourceId:{type:String,maxlength:100,immutable:true},
  outcome:{type:String,enum:['success','denied','failure'],required:true,immutable:true},
  requestId:{type:String,maxlength:100,immutable:true},
+ changes:{type:[new mongoose.Schema({field:{type:String,required:true,maxlength:100},before:{type:mongoose.Schema.Types.Mixed,default:null},after:{type:mongoose.Schema.Types.Mixed,default:null}},{_id:false,strict:'throw'})],default:[],immutable:true},
  occurredAt:{type:Date,default:Date.now,immutable:true}
 },{strict:'throw',versionKey:false});
 schema.index({tenantId:1,occurredAt:-1});
