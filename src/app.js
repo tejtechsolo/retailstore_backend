@@ -1,0 +1,579 @@
+import express from "express";
+import helmet from "helmet";
+import mongoose from "mongoose";
+import cookies from "cookie-parser";
+import { rateLimit } from "express-rate-limit";
+import { randomUUID, createHash } from "node:crypto";
+import { z } from "zod";
+import { Product } from "./models/product.js";
+import { Staff } from "./models/staff.js";
+import { AuditEvent } from "./models/audit-event.js";
+import { StockMovement } from "./models/stock-movement.js";
+import { recordAudit } from "./services/audit.js";
+import { adjustStock } from "./services/inventory.js";
+import { archiveProduct } from "./services/products.js";
+import { auth, provision, owner, mailReady } from "./auth.js";
+import { bill, quote, ensure, text, image, preview } from "./domain.js";
+const Id = mongoose.Schema.Types.ObjectId;
+const book = new mongoose.Schema(
+  { tenantId: Id, kind: String, key: String, data: Object },
+  { timestamps: true },
+);
+book.index({ tenantId: 1, kind: 1, key: 1 }, { unique: true });
+const Entry = mongoose.model("Entry", book);
+export async function setup(tenantId) {
+  await Promise.all(
+    [Product, Staff, AuditEvent, Entry, StockMovement].map((m) => m.init()),
+  );
+  if (
+    !(await Staff.exists({ tenantId, email: owner(), role: "super_admin" }))
+  ) {
+    const actor = await provision(tenantId, {
+      name: process.env.ADMIN_NAME,
+      email: owner(),
+      password: process.env.INITIAL_PASSWORD,
+      role: "super_admin",
+    });
+    await mongoose.connection.transaction(async (session) => {
+      await actor.save({ session });
+      await recordAudit({
+        tenantId,
+        actorId: actor.id,
+        resourceType: "staff",
+        action: "bootstrap",
+        resourceId: actor.id,
+        outcome: "success",
+        after: actor.toObject(),
+        session,
+      });
+    });
+  }
+}
+const admins = ["super_admin", "tenant_admin"],
+  management = [...admins, "manager"];
+const oid = z.string().regex(/^[a-f\d]{24}$/i);
+export function createApp(tenantId) {
+  const app = express(),
+    scope = { tenantId };
+  const settings = async () =>
+    (await Entry.findOne({ ...scope, kind: "settings" }))?.data || {
+      company: "Stock & Snack",
+      emailOtpEnabled: false,
+    };
+  const audit = (
+    r,
+    action,
+    resourceType,
+    resourceId,
+    before,
+    after,
+    session,
+    outcome = "success",
+  ) =>
+    recordAudit({
+      tenantId,
+      actorId: r.actor?._id,
+      action,
+      resourceType,
+      resourceId: String(resourceId || ""),
+      requestId: r.rid,
+      outcome,
+      before,
+      after,
+      session,
+    });
+  const tx = (fn) => mongoose.connection.transaction(fn);
+  const gate = (r, roles = admins) =>
+    ensure(r.actor && roles.includes(r.actor.role), "Access denied", 403);
+  app.disable("x-powered-by");
+  app.use(
+    helmet(),
+    cookies(),
+    (r, res, next) => {
+      r.rid = randomUUID();
+      res.set("Cache-Control", "no-store");
+      next();
+    },
+    express.json({ limit: "1mb" }),
+  );
+  app.get("/health", (r, res) =>
+    res.sendStatus(mongoose.connection.readyState === 1 ? 200 : 503),
+  );
+  app.use("/api", (r, res, next) => {
+    if (r.method !== "GET")
+      ensure(
+        r.is("application/json") &&
+          r.get("X-Store") === "1" &&
+          (!r.get("origin") || r.get("origin") === process.env.WEB_ORIGIN),
+        "Invalid origin",
+        403,
+      );
+    next();
+  });
+  auth(app, tenantId, settings, audit);
+  app.get("/api/catalog", async (r, res) => {
+    const products = await Product.find({ ...scope, archived: false })
+      .select(
+        "sku name brand category retailPaise wholesalePaise casePaise minimum piecesPerCase bulkCases image gst stock expiry",
+      )
+      .lean();
+    res.json({
+      company: (await settings()).company,
+      products: products.map(({ stock, expiry, ...p }) => ({
+        ...p,
+        available:
+          stock >= p.minimum &&
+          (!expiry || expiry >= new Date().toISOString().slice(0, 10)),
+      })),
+    });
+  });
+  const checkout = rateLimit({ windowMs: 60000, limit: 25 });
+  app.post("/api/orders", checkout, async (r, res) => {
+    const b = z
+      .object({
+        key: z.uuid(),
+        name: text,
+        contact: text,
+        address: text,
+        lines: z
+          .array(
+            z.object({
+              sku: text,
+              cases: z.number(),
+              pieces: z.number(),
+              amount: z.number(),
+            }),
+          )
+          .min(1)
+          .max(50),
+        discount: z.number().default(0),
+        interstate: z.boolean().default(false),
+      })
+      .parse(r.body);
+    if (b.discount) gate(r, management);
+    const key = createHash("sha256").update(b.key).digest("hex");
+    const result = await tx(async (session) => {
+      const prior = await Entry.findOne({
+        ...scope,
+        kind: "order",
+        key,
+      }).session(session);
+      if (prior) return prior.data;
+      const seen = new Set(),
+        lines = [];
+      for (const l of b.lines) {
+        const p = await Product.findOne({
+          ...scope,
+          sku: l.sku,
+          archived: false,
+        }).session(session);
+        ensure(p && !seen.has(p.sku), "Unavailable or repeated SKU");
+        seen.add(p.sku);
+        const line = quote(p, l);
+        ensure(
+          line.amount === l.amount,
+          "Price changed. Refresh the catalog.",
+          409,
+        );
+        ensure(
+          l.cases === 0 || l.cases * p.piecesPerCase <= p.stock,
+          "Insufficient stock",
+        );
+        lines.push(line);
+        await move(r, p, -line.units, "Sale", key, session);
+      }
+      const amounts = bill(lines, b.discount);
+      ensure(
+        r.body.expected === amounts.total,
+        "Total changed. Reload before ordering.",
+        409,
+      );
+      const counter = await Entry.findOneAndUpdate(
+        { ...scope, kind: "counter", key: "invoice" },
+        { $inc: { "data.next": 1 } },
+        { upsert: true, new: true, session },
+      );
+      const { emailOtpEnabled, ...seller } = await settings();
+      const data = {
+        ...amounts,
+        seller,
+        name: b.name,
+        contact: b.contact,
+        address: b.address,
+        interstate: b.interstate,
+        number: "SS-" + String(counter.data.next).padStart(6, "0"),
+        paid: 0,
+        status: "Pending",
+        date: new Date(),
+      };
+      const [o] = await Entry.create([{ ...scope, kind: "order", key, data }], {
+        session,
+      });
+      await audit(r, "checkout", "order", o.id, null, data, session);
+      return data;
+    });
+    res.json({
+      number: result.number,
+      total: result.total,
+      status: result.status,
+    });
+  });
+  app.post("/api/track", checkout, async (r, res) => {
+    const o = await Entry.findOne({
+      ...scope,
+      kind: "order",
+      key: createHash("sha256")
+        .update(z.uuid().parse(r.body.key))
+        .digest("hex"),
+    });
+    ensure(o, "Unknown reference", 404);
+    const { number, total, status, paid } = o.data;
+    res.json({ number, total, status, paid });
+  });
+  async function move(r, p, delta, reason, ref, session) {
+    const before = p.stock;
+    p.stock += delta;
+    ensure(p.stock >= 0 && p.stock <= 100000000, "Stock out of range");
+    await p.save({ session });
+    await StockMovement.create(
+      [
+        {
+          tenantId,
+          actorId: r.actor?._id,
+          productId: p.id,
+          reason,
+          reference: ref + "-" + p.id,
+          delta,
+        },
+      ],
+      { session },
+    );
+    await audit(
+      r,
+      reason,
+      "product",
+      p.id,
+      { stock: before },
+      { stock: p.stock },
+      session,
+    );
+  }
+  app.use("/api", (r, res, next) => {
+    ensure(r.actor, "Sign in required", 401);
+    next();
+  });
+  app.get("/api/workspace", async (r, res) => {
+    const { role, name } = r.actor,
+      admin = admins.includes(role),
+      manager = management.includes(role),
+      root = role === "super_admin";
+    const entries = manager
+      ? await Entry.find({
+          ...scope,
+          kind: { $in: ["supplier", "purchase", "order"] },
+        })
+          .sort({ _id: -1 })
+          .lean()
+      : [];
+    const products = await Product.find({ ...scope, archived: false })
+      .sort({ name: 1 })
+      .select(manager ? "" : "-purchasePaise")
+      .lean();
+    res.json({
+      role,
+      name,
+      products,
+      entries,
+      settings: root ? await settings() : undefined,
+      mailReady: root && mailReady(),
+      staff: root
+        ? await Staff.find(scope).select("name email role active")
+        : [],
+      events: admin
+        ? await AuditEvent.find(scope).sort({ _id: -1 }).limit(500)
+        : [],
+      moves: await StockMovement.find(scope).sort({ _id: -1 }).limit(500),
+    });
+  });
+  app.post("/api/products", async (r, res) => {
+    gate(r);
+    const { rows, mode, commit, versions } = r.body;
+    const result = await tx(async (session) => {
+      const map = new Map(
+        (await Product.find(scope).session(session)).map((p) => [p.sku, p]),
+      );
+      const check = preview(rows, map, mode);
+      if (check.errors.length || !commit) {
+        await audit(
+          r,
+          check.errors.length ? "import.reject" : "import.preview",
+          "import",
+          "",
+          null,
+          null,
+          session,
+          check.errors.length ? "failure" : "success",
+        );
+        return check;
+      }
+      for (const values of check.valid) {
+        const old = map.get(values.sku),
+          before = old?.toObject();
+        if (old)
+          ensure(
+            versions?.[values.sku] === old.updatedAt.toISOString(),
+            "Product changed. Refresh before updating.",
+            409,
+          );
+        const p = old || new Product(scope),
+          delta = values.stock - p.stock;
+        p.set(values);
+        await p.save({ session });
+        if (delta)
+          await StockMovement.create(
+            [
+              {
+                tenantId,
+                actorId: r.actor.id,
+                productId: p.id,
+                delta,
+                reason: "Catalog " + mode,
+                reference: r.rid + "-" + p.id,
+              },
+            ],
+            { session },
+          );
+        await audit(
+          r,
+          "product." + mode,
+          "product",
+          p.id,
+          before,
+          p.toObject(),
+          session,
+        );
+      }
+      return { saved: check.valid.length };
+    });
+    res.json(result);
+  });
+  app.post("/api/archive", async (r, res) => {
+    gate(r);
+    await archiveProduct(r.actor, oid.parse(r.body.id));
+    res.json({ ok: true });
+  });
+  app.post("/api/stock", async (r, res) => {
+    const { id, delta, reason, reference } = z
+      .object({
+        id: oid,
+        delta: z.number().int().min(-100000000).max(100000000).refine(Boolean),
+        reason: text,
+        reference: z.uuid(),
+      })
+      .parse(r.body);
+    await adjustStock({
+      tenantId,
+      actorId: r.actor.id,
+      productId: id,
+      delta,
+      reason,
+      reference,
+    });
+    res.json({ ok: true });
+  });
+  app.post("/api/business", async (r, res) => {
+    gate(r, management);
+    const b = r.body;
+    await tx(async (session) => {
+      const write = async (kind, key, data) => {
+        const old = await Entry.findOneAndUpdate(
+          { ...scope, kind, key },
+          { $set: { data } },
+          { upsert: true, session },
+        );
+        await audit(r, kind + ".save", kind, key, old?.data, data, session);
+      };
+      if (b.kind === "supplier") {
+        const data = z
+          .object({ code: text, name: text, contact: text })
+          .parse(b);
+        return write("supplier", data.code, data);
+      }
+      if (b.kind === "settings") {
+        gate(r, ["super_admin"]);
+        const data = z
+          .object({
+            company: text,
+            address: text,
+            terms: text,
+            gstin: z.string().max(15),
+            logo: image,
+            emailOtpEnabled: z.boolean(),
+          })
+          .parse(b);
+        ensure(!data.emailOtpEnabled || mailReady(), "Configure SMTP first");
+        await Staff.updateMany(
+          { ...scope, _id: { $ne: r.actor.id } },
+          { $unset: { sessionHash: 1, mailHash: 1 } },
+          { session },
+        );
+        return write("settings", "store", data);
+      }
+      if (b.kind === "purchase") {
+        const data = z
+          .object({
+            supplier: text,
+            sku: text,
+            pieces: z.number().int().positive().max(100000),
+            cost: z.number().int().nonnegative().max(100000000),
+          })
+          .parse(b);
+        ensure(
+          await Entry.exists({
+            ...scope,
+            kind: "supplier",
+            key: data.supplier,
+          }).session(session),
+          "Unknown supplier",
+        );
+        ensure(
+          await Product.exists({
+            ...scope,
+            sku: data.sku,
+            archived: false,
+          }).session(session),
+          "Unknown product",
+        );
+        const key = z.uuid().parse(b.reference);
+        ensure(
+          !(await Entry.exists({ ...scope, kind: "purchase", key }).session(
+            session,
+          )),
+          "Already saved",
+          409,
+        );
+        return write("purchase", key, { ...data, status: "Ordered" });
+      }
+      const item = await Entry.findOne({
+        ...scope,
+        _id: oid.parse(b.id),
+        kind: { $in: ["purchase", "order"] },
+      }).session(session);
+      ensure(item, "Record missing");
+      const old = item.data,
+        data = { ...old };
+      ensure(
+        r.body.version === item.updatedAt.toISOString(),
+        "Record changed. Refresh first.",
+        409,
+      );
+      if (item.kind === "purchase") {
+        ensure(
+          old.status === "Ordered" && b.status === "Received",
+          "Already received",
+        );
+        const p = await Product.findOne({
+          ...scope,
+          sku: old.sku,
+          archived: false,
+        }).session(session);
+        ensure(p, "Missing product");
+        await move(r, p, old.pieces, "Receipt", item.id, session);
+        data.status = "Received";
+      } else if (b.payment !== undefined) {
+        ensure(!["Cancelled", "Returned"].includes(old.status), "Order closed");
+        data.paid += z.number().int().positive().parse(b.payment);
+        ensure(data.paid <= data.total, "Exceeds balance");
+      } else {
+        const allowed = {
+          Pending: ["Confirmed", "Cancelled"],
+          Confirmed: ["Shipped", "Cancelled"],
+          Shipped: ["Delivered"],
+          Delivered: ["Returned"],
+        };
+        ensure(allowed[old.status]?.includes(b.status), "Invalid transition");
+        data.status = b.status;
+        if (["Cancelled", "Returned"].includes(data.status)) {
+          for (const l of old.lines) {
+            const p = await Product.findOne({ ...scope, sku: l.sku }).session(
+              session,
+            );
+            ensure(p && !p.archived, "Restore archived product first");
+            await move(r, p, l.units, data.status, item.id, session);
+          }
+          data.refund = old.paid;
+        }
+      }
+      item.data = data;
+      await item.save({ session });
+      await audit(
+        r,
+        item.kind + ".update",
+        item.kind,
+        item.id,
+        old,
+        data,
+        session,
+      );
+    });
+    res.json({ ok: true });
+  });
+  app.post("/api/staff", async (r, res) => {
+    gate(r, ["super_admin"]);
+    const b = r.body,
+      role = z.enum(["tenant_admin", "manager", "employee"]).parse(b.role);
+    await tx(async (session) => {
+      const actor = b.id
+        ? await Staff.findOne({
+            ...scope,
+            _id: oid.parse(b.id),
+            role: { $ne: "super_admin" },
+          }).session(session)
+        : await provision(tenantId, { ...b, role });
+      ensure(actor && actor.email !== owner(), "Protected account");
+      const old = b.id ? actor.toObject() : null;
+      actor.role = role;
+      actor.active = z.boolean().parse(b.active);
+      actor.sessionHash = undefined;
+      await actor.save({ session });
+      await audit(
+        r,
+        "staff.save",
+        "staff",
+        actor.id,
+        old,
+        actor.toObject(),
+        session,
+      );
+    });
+    res.json({ ok: true });
+  });
+  app.use((err, r, res, next) => {
+    const status =
+      err.code === 11000
+        ? 409
+        : err instanceof z.ZodError || err.name === "ValidationError"
+          ? 400
+          : err.status || 500;
+    const message =
+      err.code === 11000
+        ? "Duplicate record"
+        : err instanceof z.ZodError
+          ? "Check " + err.issues[0].path.join(".")
+          : status >= 500
+            ? "Request failed"
+            : err.message;
+    audit(
+      r,
+      r.route?.path || "request",
+      "auth",
+      "",
+      null,
+      null,
+      null,
+      [401, 403].includes(status) ? "denied" : "failure",
+    ).catch(() => console.error("Audit unavailable", r.rid));
+    res.status(status).json({ error: message });
+  });
+  return app;
+}

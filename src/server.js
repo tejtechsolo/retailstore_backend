@@ -1,15 +1,19 @@
-import 'dotenv/config';
-import express from 'express';
-import helmet from 'helmet';
-import mongoose from 'mongoose';
-const app=express();
-app.disable('x-powered-by');
-app.use(helmet());
-app.use(express.json({limit:'100kb'}));
-app.get('/health',(_req,res)=>res.status(mongoose.connection.readyState===1?200:503).json({database:mongoose.connection.readyState===1?'ready':'unavailable'}));
-app.use((_req,res)=>res.status(404).json({error:'Not found'}));
-app.use((err,_req,res,_next)=>res.status(err.status===400?400:500).json({error:'Request failed'}));
-if(!process.env.MONGODB_URI) throw new Error('MONGODB_URI required');
-await mongoose.connect(process.env.MONGODB_URI);
-const server=app.listen(Number(process.env.PORT||4000),'127.0.0.1');
-process.on('SIGTERM',()=>server.close(async()=>{await mongoose.disconnect();process.exit(0)}));
+import "dotenv/config";
+import mongoose from "mongoose";
+import { createApp, setup } from "./app.js";
+const env = process.env;
+if (
+  !env.MONGODB_URI ||
+  !env.WEB_ORIGIN ||
+  !mongoose.isObjectIdOrHexString(env.TENANT_ID) ||
+  !(env.AUTH_SECRET?.length >= 32)
+)
+  throw Error("Check deployment configuration");
+const tenantId = new mongoose.Types.ObjectId(env.TENANT_ID);
+await mongoose.connect(env.MONGODB_URI);
+await setup(tenantId);
+const server = createApp(tenantId).listen(
+  Number(env.PORT || 4000),
+  "127.0.0.1",
+);
+process.on("SIGTERM", () => server.close(() => mongoose.disconnect()));

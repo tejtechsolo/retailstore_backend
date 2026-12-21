@@ -9,20 +9,14 @@
 - Only the designated Super Admin may create staff. Require verified enrollment and TOTP; optional email OTP must remain disabled until delivery is configured.
 - Update this file in the same change as each milestone. Distinguish written, tested, integrated and deployed work.
 
-## Pending across the application
-- Secure staff authentication, enrollment, sessions, rate limits and permission enforcement.
-- Product CRUD, categories, images, bulk pricing, suppliers and purchase orders.
-- Excel/CSV parser, preview, explicit create/update, duplicate checks and transactional import.
-- Inventory UI and API, GST billing, invoice customization and PDF, payments and reports.
-- Responsive storefront, cart, checkout and order tracking.
-- CI, integration/security tests, deployment and mobile verification.
-
+## Development milestone (not deployed)
+- Connected Next.js workspace and shop to Express /api via rewrite. Products and archiving, SKU validation, XLSX/CSV create/update preview, inventory adjustments, history, suppliers and receiving, case/piece orders, tracking, payment ledger, return status, reports and browser-print invoice.
+- Configured tenant per server. Staff provisioning limited to super_admin. Password + mandatory TOTP, optional SMTP. Keep the designated owner in deployment configuration, never in public code.
+- Preserve atomic audit and movement writes. Only allowlisted fields may be logged. No credentials or one-time codes. Audit UI/export shows latest 500. Extend before/after coverage and add independent tamper protection and retention policy.
 ## Verification
-No production deployment or completed end-to-end tests confirmed.
-
-## Implemented source (not integration-tested)
-- Express bootstrap, MongoDB connection, health endpoint.
-- Tenant-scoped product model and unique SKU index.
-- Staff and stock movement models.
-- Transactional stock adjustment service (requires MongoDB replica set).
-- Import row validation and four unit test cases; execution pending.
+- Backend 9 local tests passed. Replica-set integration test requires TEST_REPLICA_URI. Sandbox MongoDB failed to start. No successful database end-to-end verification yet.
+- Frontend production build and strict type check passed. Two XLSX/CSV parsing tests passed. Live browser/mobile, SMTP, phone enrollment and deployment pending.
+## Remaining
+- Verify replica-set transactions and concurrent stock, role isolation and recovery flows. Add CI and mobile accessibility tests.
+- Category/brand entities, real media upload and ZIP matching, packet tiers, batch/warehouse and damaged stock, expanded customer/credit management, supplier ledger, quotations, statutory invoice review, partial returns, credit notes, real refunds and payment/shipping integration.
+- Complete storefront customer accounts, wishlist and promotions, tenant provisioning and isolation tests. Reconcile existing demo data only with approval.
