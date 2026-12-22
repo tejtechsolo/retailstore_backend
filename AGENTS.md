@@ -33,3 +33,6 @@ Category and tenant tests passed on acb379a. Added versioned customer records wi
 
 ## Authentication and payment checks
 Require the registered name on subsequent logins too. Atomically consume the current unexpired email challenge at login. Added simulated SMTP and signed webhook integration cases. No real email, credentials or live charges are used.
+
+## Warehouse and media milestone
+Stock now includes unassigned units and warehouse lots. Sales use earliest unexpired batches first, then unassigned stock. Cancellation restores original allocations. Use lot actions for damage or expiry. Transfers retain batch and expiry. Image API validates and converts to WebP, scoped by tenant. Existing images remain stored for audit history. Added MongoDB tests for stale transfers, image validation and cancellation.

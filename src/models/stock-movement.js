@@ -16,10 +16,13 @@ const schema = new mongoose.Schema(
       required: false,
       immutable: true,
     },
+    transfer: Boolean,
     delta: {
       type: Number,
       required: true,
-      validate: (v) => Number.isSafeInteger(v) && v !== 0,
+      validate: function (v) {
+        return Number.isSafeInteger(v) && (v !== 0 || this.transfer === true);
+      },
     },
     reason: { type: String, required: true, trim: true, maxlength: 250 },
     reference: { type: String, required: true, maxlength: 100 },

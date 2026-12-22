@@ -25,6 +25,15 @@ const schema = new mongoose.Schema(
     purchasePaise: money,
     retailPaise: money,
     wholesalePaise: money,
+    lots: [
+      {
+        _id: false,
+        warehouse: String,
+        batch: String,
+        expiry: String,
+        units: { type: Number, min: 0 },
+      },
+    ],
     stock: { type: Number, min: 0, default: 0, validate: Number.isSafeInteger },
     piecesPerCase: {
       type: Number,

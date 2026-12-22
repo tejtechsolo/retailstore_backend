@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import nodemailer from "nodemailer";
 import { Product } from "../src/models/product.js";
 import { test } from "node:test";
@@ -127,6 +128,56 @@ test(
         name: "Savouries",
       });
       assert.equal((await api("workspace")).products[0].category, "Savouries");
+
+      const current = async () => (await api("workspace")).products[0];
+      const photo = await sharp({
+        create: { width: 16, height: 16, channels: 3, background: "red" },
+      })
+        .png()
+        .toBuffer();
+      const version = (await current()).updatedAt;
+      await api("images", { sku: "TEST", version, body: "YWJj" }, 400);
+      const media = await api("images", {
+        sku: "TEST",
+        version,
+        body: photo.toString("base64"),
+      });
+      const imageResponse = await fetch(
+        "http://127.0.0.1:" + s.address().port + media.image,
+      );
+      assert.equal(imageResponse.headers.get("content-type"), "image/webp");
+      const inventory = await current();
+      const transfer = {
+        id: inventory._id,
+        version: inventory.updatedAt,
+        action: "transfer",
+        reference: randomUUID(),
+        source: -1,
+        units: 12,
+        warehouse: "East",
+        batch: "B1",
+        expiry: "2099-12-31",
+      };
+      await api("lots", transfer);
+      await api("lots", { ...transfer, reference: randomUUID() }, 409);
+      await api("lots", {
+        ...transfer,
+        version: (await current()).updatedAt,
+        reference: randomUUID(),
+        source: 0,
+        warehouse: "West",
+      });
+      assert.equal((await current()).lots[0].warehouse, "WEST");
+      await api(
+        "stock",
+        {
+          id: inventory._id,
+          delta: -40,
+          reason: "QA",
+          reference: randomUUID(),
+        },
+        409,
+      );
       const order = {
         key: randomUUID(),
         name: "Buyer",
@@ -147,6 +198,7 @@ test(
       });
       const final = await api("workspace");
       assert.equal(final.products[0].stock, 48);
+      assert.equal(final.products[0].lots[0].units, 12);
       assert(
         final.events.some((e) =>
           e.changes.some(

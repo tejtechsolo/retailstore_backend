@@ -1,3 +1,5 @@
+import { loose } from "./lots.js";
+import { ensure } from "../domain.js";
 import { disposition } from "./disposition.js";
 import { recordAudit } from "./audit.js";
 import mongoose from "mongoose";
@@ -30,6 +32,11 @@ export async function adjustStock({
     if (!product)
       throw Object.assign(new Error("Product unavailable"), { status: 409 });
     const before = product.toObject();
+    ensure(
+      loose(product) + delta >= 0,
+      "Use Warehouses to remove allocated stock",
+      409,
+    );
     product.set(disposition(product, kind, delta));
     await product.save({ session });
     await StockMovement.create(

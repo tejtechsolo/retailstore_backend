@@ -1,3 +1,11 @@
+import {
+  warehouses,
+  available,
+  loose,
+  pick,
+  restore,
+} from "./services/lots.js";
+import { media } from "./services/media.js";
 import { classifications } from "./services/classification.js";
 import { payments, enabled } from "./services/razorpay.js";
 import express from "express";
@@ -124,19 +132,20 @@ export function createApp(tenantId) {
     next();
   });
   auth(app, tenantId, settings, audit);
+  media(app, { scope, Entry, tx, audit, gate });
   app.get("/api/catalog", async (r, res) => {
     const products = await Product.find({ ...scope, archived: false })
       .select(
-        "sku name brand category retailPaise wholesalePaise casePaise minimum piecesPerCase bulkCases image gst stock expiry",
+        "sku name brand category retailPaise wholesalePaise casePaise minimum piecesPerCase bulkCases image gst stock expiry lots",
       )
       .lean();
     res.json({
       company: (await settings()).company,
       online: enabled(),
-      products: products.map(({ stock, expiry, ...p }) => ({
+      products: products.map(({ stock, expiry, lots, ...p }) => ({
         ...p,
         available:
-          stock >= p.minimum &&
+          available({ stock, lots }) >= p.minimum &&
           (!expiry || expiry >= new Date().toISOString().slice(0, 10)),
       })),
     });
@@ -205,7 +214,7 @@ export function createApp(tenantId) {
           "Insufficient stock",
         );
         lines.push(line);
-        await move(r, p, -line.units, "Sale", key, session);
+        line.picks = await move(r, p, -line.units, "Sale", key, session);
       }
       const amounts = bill(lines, b.discount);
       ensure(
@@ -256,8 +265,20 @@ export function createApp(tenantId) {
     const { number, total, status, paid } = o.data;
     res.json({ number, total, status, paid });
   });
-  async function move(r, p, delta, reason, ref, session) {
-    const before = p.stock;
+  async function move(
+    r,
+    p,
+    delta,
+    reason,
+    ref,
+    session,
+    allocations = [],
+    offset = 0,
+  ) {
+    const before = p.stock,
+      prior = p.toObject().lots;
+    const picks =
+      delta < 0 ? pick(p, -delta) : restore(p, allocations, offset, delta);
     p.stock += delta;
     ensure(p.stock >= 0 && p.stock <= 100000000, "Stock out of range");
     await p.save({ session });
@@ -279,15 +300,17 @@ export function createApp(tenantId) {
       reason,
       "product",
       p.id,
-      { stock: before },
-      { stock: p.stock },
+      { stock: before, lots: prior },
+      { stock: p.stock, lots: p.toObject().lots },
       session,
     );
+    return picks;
   }
   app.use("/api", (r, res, next) => {
     ensure(r.actor, "Sign in required", 401);
     next();
   });
+  warehouses(app, { scope, tx, audit });
   const listLabels = classifications(app, { Entry, scope, tx, audit, gate });
   app.get("/api/workspace", async (r, res) => {
     const { role, name } = r.actor,
@@ -355,6 +378,11 @@ export function createApp(tenantId) {
           );
         const p = old || new Product(scope),
           delta = values.stock - p.stock;
+        ensure(
+          loose(p) + delta >= 0,
+          "Stock cannot fall below allocated batches",
+          409,
+        );
         p.set(values);
         await p.save({ session });
         if (delta)
@@ -590,7 +618,7 @@ export function createApp(tenantId) {
                 session,
               );
             }
-            await move(r, p, l.units, data.status, item.id, session);
+            await move(r, p, l.units, data.status, item.id, session, l.picks);
           }
           data.refund = old.paid;
         }

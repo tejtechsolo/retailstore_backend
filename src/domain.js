@@ -6,6 +6,7 @@ const int = z.number().int().min(0).max(100000000),
   positive = int.min(1);
 export const text = z.string().trim().min(1).max(150);
 export const image = z.union([
+  z.string().regex(/^\/api\/images\/[a-f0-9]{64}$/),
   z.literal(""),
   z.string().url().startsWith("https://").max(500),
 ]);

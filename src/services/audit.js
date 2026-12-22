@@ -35,6 +35,7 @@ const fields = {
     "retailPaise",
     "wholesalePaise",
     "stock",
+    "lots",
     "damaged",
     "expired",
     "piecesPerCase",
