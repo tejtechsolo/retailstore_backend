@@ -20,3 +20,6 @@
 - Verify replica-set transactions and concurrent stock, role isolation and recovery flows. Add CI and mobile accessibility tests.
 - Category/brand entities, real media upload and ZIP matching, packet tiers, batch/warehouse and damaged stock, expanded customer/credit management, supplier ledger, quotations, statutory invoice review, partial returns, credit notes, real refunds and payment/shipping integration.
 - Complete storefront customer accounts, wishlist and promotions, tenant provisioning and isolation tests. Reconcile existing demo data only with approval.
+
+## Replica CI
+Integration workflow targets development pushes with a disposable MongoDB 7 replica and no production secrets. Check run status before deployment.

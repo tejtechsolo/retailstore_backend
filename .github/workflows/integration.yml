@@ -1,0 +1,28 @@
+name: Wholesale integration
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - name: Start isolated MongoDB replica
+        run: |
+          docker run --name mongo -d -p 127.0.0.1:27017:27017 mongo:7 --replSet rs0 --bind_ip_all
+          until docker exec mongo mongosh --quiet --eval 'db.runCommand({ping:1})' >/dev/null 2>&1; do sleep 1; done
+          docker exec mongo mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          until docker exec mongo mongosh --quiet --eval 'if(!db.hello().isWritablePrimary) quit(1)'; do sleep 1; done
+      - run: node --test
+        env:
+          TEST_REPLICA_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
