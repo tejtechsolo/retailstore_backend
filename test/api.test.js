@@ -155,6 +155,73 @@ test(
       );
 
       await api("orders", { ...order, name: "Another" }, 409);
+
+      const client = {
+        kind: "customer",
+        name: "Buyer",
+        address: "City",
+        contact: "Buyer@example.invalid",
+        limit: 25000,
+      };
+      await api("business", client);
+      await api("business", client, 409);
+      await api("business", {
+        kind: "supplier",
+        code: "S1",
+        name: "Crisps supplier",
+        contact: "test@example.invalid",
+      });
+      await api("business", {
+        kind: "purchase",
+        supplier: "S1",
+        sku: "TEST",
+        pieces: 1,
+        cost: 200,
+        reference: randomUUID(),
+      });
+      const purchase = async () =>
+        (await api("workspace")).entries.find((x) => x.kind === "purchase");
+      let record = await purchase();
+      await api("business", {
+        id: record._id,
+        version: record.updatedAt,
+        status: "Received",
+      });
+      record = await purchase();
+      await api(
+        "business",
+        {
+          id: record._id,
+          version: record.updatedAt,
+          payment: 201,
+          reference: "B1",
+        },
+        400,
+      );
+      await api("business", {
+        id: record._id,
+        version: record.updatedAt,
+        payment: 100,
+        reference: "B1",
+      });
+      record = await purchase();
+      assert.equal(record.data.paid, 100);
+      await api(
+        "business",
+        {
+          id: record._id,
+          version: record.updatedAt,
+          payment: 100,
+          reference: "B1",
+        },
+        409,
+      );
+      await api("stock", {
+        id: final.products[0]._id,
+        delta: -1,
+        reason: "QA inspection",
+        reference: randomUUID(),
+      });
       const adminCookie = cookie;
       const person = {
         name: "Warehouse",

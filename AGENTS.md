@@ -29,3 +29,6 @@ MongoDB replica CI passed on 7d588e5, superseding the local database limitation 
 
 ## Catalog controls
 Implemented audited category and brand creation, rename across products, and deletion protection. Added API regression cases for catalog access and a second tenant's inventory. Labels entered in product imports still use free text. Partial refunds are deducted from late capture liabilities.
+
+## Accounts
+Category and tenant tests passed on acb379a. Added versioned customer records with advisory credit limits and supplier payments against received purchases. Payment references unique per purchase, duplicate customer protection and audit snapshots. Review audit PII access/retention before production. No credit enforcement or external fund transfers.

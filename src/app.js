@@ -297,7 +297,7 @@ export function createApp(tenantId) {
     const entries = manager
       ? await Entry.find({
           ...scope,
-          kind: { $in: ["supplier", "purchase", "order"] },
+          kind: { $in: ["customer", "supplier", "purchase", "order"] },
         })
           .sort({ _id: -1 })
           .lean()
@@ -425,6 +425,31 @@ export function createApp(tenantId) {
         );
         await audit(r, kind + ".save", kind, key, old?.data, data, session);
       };
+
+      if (b.kind === "customer") {
+        const data = z
+          .object({
+            name: text,
+            contact: text.toLowerCase(),
+            address: text,
+            limit: z.number().int().nonnegative().max(1e10),
+          })
+          .parse(b);
+        const key = createHash("sha256").update(data.contact).digest("hex");
+        const existing = await Entry.findOne({
+          ...scope,
+          kind: "customer",
+          key,
+        }).session(session);
+        ensure(
+          existing
+            ? existing.updatedAt.toISOString() === b.version
+            : !b.version,
+          "Customer already exists or changed. Refresh first.",
+          409,
+        );
+        return write("customer", key, data);
+      }
       if (b.kind === "supplier") {
         const data = z
           .object({ code: text, name: text, contact: text })
@@ -499,7 +524,22 @@ export function createApp(tenantId) {
         "Record changed. Refresh first.",
         409,
       );
-      if (item.kind === "purchase") {
+      if (item.kind === "purchase" && b.payment !== undefined) {
+        ensure(old.status === "Received", "Receive stock first");
+        const amount = z.number().int().positive().parse(b.payment);
+        const reference = text.parse(b.reference);
+        ensure(
+          !old.payments?.some((p) => p.reference === reference),
+          "Reference already recorded",
+          409,
+        );
+        data.paid = (old.paid || 0) + amount;
+        ensure(data.paid <= old.cost * old.pieces, "Exceeds supplier balance");
+        data.payments = [
+          ...(old.payments || []),
+          { amount, reference, date: new Date(), actor: r.actor.id },
+        ];
+      } else if (item.kind === "purchase") {
         ensure(
           old.status === "Ordered" && b.status === "Received",
           "Already received",

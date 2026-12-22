@@ -20,9 +20,10 @@ const fields = {
     "refundReference",
     "refunded",
   ],
-  supplier: ["name", "code"],
+  customer: ["name", "address", "limit", "contact"],
+  supplier: ["name", "code", "contact"],
   settings: ["company", "gstin", "address", "terms", "emailOtpEnabled", "logo"],
-  purchase: ["supplier", "sku", "pieces", "cost", "status"],
+  purchase: ["supplier", "sku", "pieces", "cost", "status", "paid", "payments"],
   auth: [],
   import: [],
   product: [
