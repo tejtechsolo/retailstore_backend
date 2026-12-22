@@ -4,3 +4,6 @@ Use Node 24 and a MongoDB replica set. Install with npm ci. Copy .env.example to
 Use /#admin in the frontend. Enrollment requires the assigned credentials and authenticator. Deliver each employee's unique password through a private channel. Optional SMTP_URL and SMTP_FROM must be configured and tested before enabling email in Settings. Staff are scoped to the configured tenant. Use separate deployments and databases for separate businesses pending multi-tenant routing.
 
 Run node --test. Set TEST_REPLICA_URI only for an isolated disposable test cluster to run the integration case. It creates and drops its own random database. One order key per checkout. Prices use integer paise, GST inputs are whole percentages. Balances reflect manual receipts. No payment capture or tax filing. Do not use as a production tax invoice without accounting review.
+
+### Optional online checkout
+Leave all Razorpay variables empty to keep offline billing. Use test keys first. Configure the payment.captured webhook at /api/pay/webhook with its own secret and automatic capture. Keep credentials on the API server only. The order tracking key is private. Once payment starts the invoice cannot take manual payments. Reconcile abandoned attempts with the provider. Refunds are external. Only record a reference after confirming the transfer. Use a dedicated gateway account per deployment.

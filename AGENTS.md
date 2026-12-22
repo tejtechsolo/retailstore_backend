@@ -23,3 +23,6 @@
 
 ## Replica CI
 Integration workflow targets development pushes with a disposable MongoDB 7 replica and no production secrets. Check run status before deployment.
+
+## December 22 verification update
+MongoDB replica CI passed on 7d588e5, superseding the local database limitation above. Added damage, expiry, recovery and optional signed Razorpay checkout. Expanded CI to cover concurrent orders, employee revocation and simulated capture. Verify provider sandbox, webhook delivery, manual refund reconciliation and payment failure recovery before enabling live keys.

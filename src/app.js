@@ -1,3 +1,4 @@
+import { payments, enabled } from "./services/razorpay.js";
 import express from "express";
 import helmet from "helmet";
 import mongoose from "mongoose";
@@ -94,13 +95,24 @@ export function createApp(tenantId) {
       res.set("Cache-Control", "no-store");
       next();
     },
-    express.json({ limit: "1mb" }),
+    express.json({
+      limit: "1mb",
+      verify: (req, res, buf) => {
+        if (req.path === "/api/pay/webhook") req.rawBody = buf;
+      },
+    }),
   );
   app.get("/health", (r, res) =>
     res.sendStatus(mongoose.connection.readyState === 1 ? 200 : 503),
   );
   app.use("/api", (r, res, next) => {
-    if (r.method !== "GET")
+    if (
+      r.method !== "GET" &&
+      !(
+        r.originalUrl.split("?")[0] === "/api/pay/webhook" &&
+        r.is("application/json")
+      )
+    )
       ensure(
         r.is("application/json") &&
           r.get("X-Store") === "1" &&
@@ -119,6 +131,7 @@ export function createApp(tenantId) {
       .lean();
     res.json({
       company: (await settings()).company,
+      online: enabled(),
       products: products.map(({ stock, expiry, ...p }) => ({
         ...p,
         available:
@@ -128,6 +141,7 @@ export function createApp(tenantId) {
     });
   });
   const checkout = rateLimit({ windowMs: 60000, limit: 25 });
+  payments(app, { scope, Entry, tx, audit, checkout });
   app.post("/api/orders", checkout, async (r, res) => {
     const b = z
       .object({
@@ -138,7 +152,7 @@ export function createApp(tenantId) {
         lines: z
           .array(
             z.object({
-              sku: text,
+              sku: text.toUpperCase(),
               cases: z.number(),
               pieces: z.number(),
               amount: z.number(),
@@ -152,13 +166,23 @@ export function createApp(tenantId) {
       .parse(r.body);
     if (b.discount) gate(r, management);
     const key = createHash("sha256").update(b.key).digest("hex");
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify(b))
+      .digest("hex");
     const result = await tx(async (session) => {
       const prior = await Entry.findOne({
         ...scope,
         kind: "order",
         key,
       }).session(session);
-      if (prior) return prior.data;
+      if (prior) {
+        ensure(
+          prior.data.fingerprint === fingerprint,
+          "Checkout key already used for a different order",
+          409,
+        );
+        return prior.data;
+      }
       const seen = new Set(),
         lines = [];
       for (const l of b.lines) {
@@ -196,6 +220,7 @@ export function createApp(tenantId) {
       const { emailOtpEnabled, ...seller } = await settings();
       const data = {
         ...amounts,
+        fingerprint,
         seller,
         name: b.name,
         contact: b.contact,
@@ -363,10 +388,13 @@ export function createApp(tenantId) {
     res.json({ ok: true });
   });
   app.post("/api/stock", async (r, res) => {
-    const { id, delta, reason, reference } = z
+    const { id, delta, reason, reference, kind } = z
       .object({
         id: oid,
         delta: z.number().int().min(-100000000).max(100000000).refine(Boolean),
+        kind: z
+          .enum(["damage", "recover", "expire", "adjust"])
+          .default("adjust"),
         reason: text,
         reference: z.uuid(),
       })
@@ -375,6 +403,7 @@ export function createApp(tenantId) {
       tenantId,
       actorId: r.actor.id,
       productId: id,
+      kind,
       delta,
       reason,
       reference,
@@ -480,7 +509,14 @@ export function createApp(tenantId) {
         ensure(p, "Missing product");
         await move(r, p, old.pieces, "Receipt", item.id, session);
         data.status = "Received";
+      } else if (b.refundReference !== undefined) {
+        gate(r);
+        ensure(old.refund > 0 && !old.refunded, "No outstanding refund");
+        data.refunded = old.refund;
+        data.refund = 0;
+        data.refundReference = text.parse(b.refundReference);
       } else if (b.payment !== undefined) {
+        ensure(!old.gatewayOrder, "Online payment already started", 409);
         ensure(!["Cancelled", "Returned"].includes(old.status), "Order closed");
         data.paid += z.number().int().positive().parse(b.payment);
         ensure(data.paid <= data.total, "Exceeds balance");
@@ -498,7 +534,19 @@ export function createApp(tenantId) {
             const p = await Product.findOne({ ...scope, sku: l.sku }).session(
               session,
             );
-            ensure(p && !p.archived, "Restore archived product first");
+            ensure(p, "Missing product");
+            if (p.archived) {
+              p.archived = false;
+              await audit(
+                r,
+                "product.restore",
+                "product",
+                p.id,
+                { archived: true },
+                { archived: false },
+                session,
+              );
+            }
             await move(r, p, l.units, data.status, item.id, session);
           }
           data.refund = old.paid;

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
 import { createApp, setup } from "../src/app.js";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { TOTP, Secret } from "otpauth";
 const tenant = new mongoose.Types.ObjectId();
 test("deny unauthenticated workspace and cross-origin writes", async () => {
@@ -64,7 +64,10 @@ test(
         },
       );
       const d = await r.json();
-      assert.equal(r.status, status, d.error);
+      assert(
+        [status].flat().includes(r.status),
+        route + " " + r.status + " " + d.error,
+      );
       cookie = r.headers.get("set-cookie")?.split(";")[0] || cookie;
       return d;
     }
@@ -118,6 +121,103 @@ test(
           ),
         ),
       );
+
+      await api("orders", { ...order, name: "Another" }, 409);
+      const adminCookie = cookie;
+      const person = {
+        name: "Warehouse",
+        email: "staff@example.invalid",
+        password: randomBytes(24).toString("hex"),
+      };
+      await api("staff", { ...person, role: "employee", active: true });
+      cookie = "";
+      const login = await api("login", person);
+      await api("login", {
+        ...person,
+        code: new TOTP({ secret: Secret.fromBase32(login.key) }).generate(),
+      });
+      const employeeCookie = cookie;
+      const employee = await api("workspace");
+      assert.equal(employee.entries.length, 0);
+      assert.equal(employee.products[0].purchasePaise, undefined);
+      await api("staff", {}, 403);
+      await api("products", batch, 403);
+      for (const [kind, delta] of [
+        ["damage", -2],
+        ["recover", 2],
+      ]) {
+        await api("stock", {
+          id: employee.products[0]._id,
+          kind,
+          delta,
+          reason: "QA inspection",
+          reference: randomUUID(),
+        });
+        assert.equal(
+          (await api("workspace")).products[0].damaged,
+          delta < 0 ? 2 : 0,
+        );
+      }
+      cookie = adminCookie;
+      const staff = (await api("workspace")).staff.find(
+        (x) => x.email === person.email,
+      );
+      await api("staff", { id: staff._id, role: "employee", active: false });
+      cookie = employeeCookie;
+      await api("workspace", undefined, 401);
+      cookie = adminCookie;
+      const keys = [randomUUID(), randomUUID()];
+      const results = await Promise.all(
+        keys.map((key) => api("orders", { ...order, key }, [200, 400])),
+      );
+      assert.equal(results.filter((r) => r.number).length, 1);
+      assert.equal((await api("workspace")).products[0].stock, 17);
+      const key = keys[results.findIndex((x) => x.number)];
+      const original = globalThis.fetch;
+      const secret = randomBytes(32).toString("hex");
+      Object.assign(process.env, {
+        RAZORPAY_KEY_ID: "test",
+        RAZORPAY_KEY_SECRET: secret,
+        RAZORPAY_WEBHOOK_SECRET: secret,
+      });
+      globalThis.fetch = (url, init) =>
+        String(url).startsWith("https://api.razorpay.com/")
+          ? Promise.resolve(
+              Response.json({
+                amount: 13500,
+                currency: "INR",
+                id: init.method === "POST" ? "order_QA" : "pay_QA",
+                order_id: "order_QA",
+                captured: true,
+                status: "captured",
+              }),
+            )
+          : original(url, init);
+      try {
+        await api("pay/start", { key });
+        const verification = {
+          key,
+          razorpay_payment_id: "pay_QA",
+          razorpay_signature: createHmac("sha256", secret)
+            .update("order_QA|pay_QA")
+            .digest("hex"),
+        };
+        await api(
+          "pay/verify",
+          { ...verification, razorpay_signature: "bad" },
+          403,
+        );
+        for (let i = 0; i < 2; i++)
+          assert.equal((await api("pay/verify", verification)).paid, 13500);
+        assert.equal(
+          (await api("workspace")).events.filter(
+            (x) => x.action === "payment.captured",
+          ).length,
+          1,
+        );
+      } finally {
+        globalThis.fetch = original;
+      }
     } finally {
       s.close();
       if (mongoose.connection.name === name)

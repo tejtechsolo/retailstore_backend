@@ -75,7 +75,11 @@ export async function archiveProduct(actor, id) {
       tenantId: actor.tenantId,
       archived: false,
     }).session(session);
-    if (!product) throw new Error("Product not found");
+    if (!product || product.stock || product.damaged)
+      throw Object.assign(
+        new Error("Clear available and damaged stock first"),
+        { status: 409 },
+      );
     const before = product.toObject();
     product.archived = true;
     await product.save({ session });

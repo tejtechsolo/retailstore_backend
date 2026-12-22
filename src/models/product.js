@@ -40,6 +40,8 @@ const schema = new mongoose.Schema(
     expiry: String,
     image: String,
     low: Number,
+    damaged: { type: Number, default: 0, min: 0 },
+    expired: { type: Number, default: 0, min: 0 },
     archived: { type: Boolean, default: false },
   },
   { timestamps: true, strict: "throw" },
