@@ -25,6 +25,7 @@ const schema = new mongoose.Schema(
     purchasePaise: money,
     retailPaise: money,
     wholesalePaise: money,
+    pricing: Object,
     lots: [
       {
         _id: false,

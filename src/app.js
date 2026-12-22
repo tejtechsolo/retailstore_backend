@@ -1,3 +1,5 @@
+import { shoppers } from "./services/shopper.js";
+import { rates, prices, validateTiers } from "./services/pricing.js";
 import { creditNote } from "./services/credits.js";
 import {
   warehouses,
@@ -133,18 +135,20 @@ export function createApp(tenantId) {
     next();
   });
   auth(app, tenantId, settings, audit);
+  const buyerFor = shoppers(app, { scope, tx, audit, Entry });
   media(app, { scope, Entry, tx, audit, gate });
   app.get("/api/catalog", async (r, res) => {
     const products = await Product.find({ ...scope, archived: false })
       .select(
-        "sku name brand category retailPaise wholesalePaise casePaise minimum piecesPerCase bulkCases image gst stock expiry lots",
+        "sku name brand category retailPaise wholesalePaise casePaise minimum piecesPerCase bulkCases image gst stock expiry lots pricing",
       )
       .lean();
     res.json({
       company: (await settings()).company,
       online: enabled(),
+      customerLogin: mailReady(),
       products: products.map(({ stock, expiry, lots, ...p }) => ({
-        ...p,
+        ...rates(p),
         available:
           available({ stock, lots }) >= p.minimum &&
           (!expiry || expiry >= new Date().toISOString().slice(0, 10)),
@@ -175,6 +179,7 @@ export function createApp(tenantId) {
         interstate: z.boolean().default(false),
       })
       .parse(r.body);
+    const buyer = await buyerFor(r);
     if (b.discount) gate(r, management);
     const key = createHash("sha256").update(b.key).digest("hex");
     const fingerprint = createHash("sha256")
@@ -204,7 +209,7 @@ export function createApp(tenantId) {
         }).session(session);
         ensure(p && !seen.has(p.sku), "Unavailable or repeated SKU");
         seen.add(p.sku);
-        const line = quote(p, l);
+        const line = quote(rates(p.toObject()), l);
         ensure(
           line.amount === l.amount,
           "Price changed. Refresh the catalog.",
@@ -232,6 +237,7 @@ export function createApp(tenantId) {
       const data = {
         ...amounts,
         fingerprint,
+        buyer: buyer?.key,
         seller,
         name: b.name,
         contact: b.contact,
@@ -319,6 +325,7 @@ export function createApp(tenantId) {
     ensure(r.actor, "Sign in required", 401);
     next();
   });
+  prices(app, { scope, tx, audit, gate });
   warehouses(app, { scope, tx, audit });
   const listLabels = classifications(app, { Entry, scope, tx, audit, gate });
   app.get("/api/workspace", async (r, res) => {
@@ -394,6 +401,7 @@ export function createApp(tenantId) {
           "Stock cannot fall below allocated batches",
           409,
         );
+        validateTiers(p.pricing?.tiers, values.retailPaise);
         p.set(values);
         await p.save({ session });
         if (delta)
@@ -490,7 +498,9 @@ export function createApp(tenantId) {
             p && !lines.some((l) => l.sku === line.sku),
             "Choose distinct active products",
           );
-          lines.push(quote({ ...p.toObject(), stock: available(p) }, line));
+          lines.push(
+            quote(rates({ ...p.toObject(), stock: available(p) }), line),
+          );
         }
         const validUntil = z.iso.date().parse(b.validUntil);
         ensure(

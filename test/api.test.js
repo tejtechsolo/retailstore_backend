@@ -476,6 +476,43 @@ test(
         }).generate({ timestamp: Date.now() + 30000 });
         await api("login", { ...identity, mailCode, code: nextCode });
         await api("login", { ...identity, mailCode }, 401);
+
+        const product = await current();
+        const rule = {
+          id: product._id,
+          version: product.updatedAt,
+          tiers: [{ minimum: 7, price: 400 }],
+          percent: 10,
+          start: "2020-01-01",
+          end: "2099-01-01",
+        };
+        await api(
+          "pricing",
+          { ...rule, tiers: [{ minimum: 7, price: 600 }] },
+          400,
+        );
+        await api("pricing", rule);
+        const offer = (await api("catalog")).products[0];
+        assert.equal(offer.retailPaise, 450);
+        assert.equal(offer.tiers[0].price, 360);
+        cookie = "";
+        const email = identity.email;
+        await api("customer/code", { email });
+        await api("customer/verify", { email, code: "000000" }, 401);
+        await api("customer/verify", { email, code: mailCode });
+        await api("customer/verify", { email, code: mailCode }, 401);
+        await api("workspace", undefined, 401);
+        assert.equal((await api("customer")).orders.length, 0);
+        const discounted = {
+          ...order,
+          key: randomUUID(),
+          lines: [{ sku: "TEST", pieces: 7, cases: 0, amount: 2520 }],
+          expected: 2520,
+        };
+        await api("orders", discounted);
+        assert.equal((await api("customer")).orders[0].total, 2520);
+        await api("customer/logout", {});
+        assert.equal((await api("customer")).signedIn, false);
       } finally {
         nodemailer.createTransport = transport;
       }

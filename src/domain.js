@@ -94,7 +94,11 @@ export function quote(p, line, now = new Date()) {
     "Expired product",
   );
   const rate = cases >= p.bulkCases ? p.wholesalePaise : p.casePaise;
-  const amount = rate * cases + pieces * p.retailPaise;
+  const pieceRate = (p.tiers || []).reduce(
+    (price, t) => (pieces >= t.minimum ? t.price : price),
+    p.retailPaise,
+  );
+  const amount = rate * cases + pieces * pieceRate;
   ensure(amount <= 1e10, "Order too large");
   return {
     sku: p.sku,
@@ -105,7 +109,7 @@ export function quote(p, line, now = new Date()) {
     pieces,
     units,
     rate,
-    pieceRate: p.retailPaise,
+    pieceRate,
     amount,
     cost: p.purchasePaise * units,
   };

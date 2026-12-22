@@ -39,3 +39,6 @@ Stock now includes unassigned units and warehouse lots. Sales use earliest unexp
 
 ## Returns and dispatch
 Initial warehouse and image integration passed all 13 tests at 051c490. Added quotations without reservations, staff-entered carrier references, and partial returns with cumulative prorated GST and credit notes. Return only inspected saleable goods. Partial returns require pending online captures to be resolved. Refund transfers and carrier booking remain external. Review GST treatment with the store accountant.
+
+## Shopper and pricing milestone
+Backend 01c2060 passed 14 checks including shipping and returns. New customer sessions use SMTP and an email challenge independent of staff access. History only links orders placed while signed in. Optional quantity thresholds apply to loose pieces and scheduled percent discounts apply to both piece and case prices in UTC. Staff manage prices with optimistic version checks. Verify SMTP in staging. Customer account sessions expire after one hour.
