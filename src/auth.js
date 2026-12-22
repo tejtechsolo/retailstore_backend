@@ -70,12 +70,12 @@ export function auth(app, tenantId, settings, audit) {
         401,
       );
       req.actor = u;
-      if (!u.lastStep)
-        ensure(
-          u.name.toLowerCase() === text.parse(name).toLowerCase(),
-          "Check your registered name",
-        );
-      if ((await settings()).emailOtpEnabled) {
+      ensure(
+        u.name.toLowerCase() === text.parse(name).toLowerCase(),
+        "Check your registered name",
+      );
+      const requireEmail = (await settings()).emailOtpEnabled;
+      if (requireEmail) {
         if (!mailCode) {
           ensure(mailReady(), "Email unavailable", 503);
           const pin = String(randomInt(100000, 1000000));
@@ -86,14 +86,12 @@ export function auth(app, tenantId, settings, audit) {
               mailUntil: new Date(Date.now() + 300000),
             },
           );
-          await nodemailer
-            .createTransport(env.SMTP_URL)
-            .sendMail({
-              from: env.SMTP_FROM,
-              to: u.email,
-              subject: "Stock & Snack verification",
-              text: "Verification code " + pin,
-            });
+          await nodemailer.createTransport(env.SMTP_URL).sendMail({
+            from: env.SMTP_FROM,
+            to: u.email,
+            subject: "Stock & Snack verification",
+            text: "Verification code " + pin,
+          });
           return res.json({ mail: true });
         }
         ensure(
@@ -130,7 +128,15 @@ export function auth(app, tenantId, settings, audit) {
         step = Math.floor(time / 30000) + delta;
       await Staff.db.transaction(async (session) => {
         const updated = await Staff.updateOne(
-          { ...scope, _id: u.id, lastStep: { $lt: step }, role: u.role },
+          {
+            ...scope,
+            _id: u.id,
+            lastStep: { $lt: step },
+            role: u.role,
+            ...(requireEmail
+              ? { mailHash: u.mailHash, mailUntil: { $gt: new Date() } }
+              : {}),
+          },
           {
             $set: {
               lastStep: step,

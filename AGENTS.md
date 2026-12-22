@@ -30,3 +30,6 @@ Implemented audited category and brand creation, rename across products, and del
 
 ## Accounts
 Category and tenant tests passed on acb379a. Added versioned customer records with advisory credit limits and supplier payments against received purchases. Payment references unique per purchase, duplicate customer protection and audit snapshots. Review audit PII access/retention before production. No credit enforcement or external fund transfers.
+
+## Authentication and payment checks
+Require the registered name on subsequent logins too. Atomically consume the current unexpired email challenge at login. Added simulated SMTP and signed webhook integration cases. No real email, credentials or live charges are used.

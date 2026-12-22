@@ -1,3 +1,4 @@
+import nodemailer from "nodemailer";
 import { Product } from "../src/models/product.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -307,6 +308,43 @@ test(
           { ...verification, razorpay_signature: "bad" },
           403,
         );
+
+        const body = JSON.stringify({
+          event: "payment.captured",
+          payload: {
+            payment: {
+              entity: {
+                amount: 13500,
+                currency: "INR",
+                id: "pay_QA",
+                order_id: "order_QA",
+                captured: true,
+                status: "captured",
+              },
+            },
+          },
+        });
+        const webhook = (signature) =>
+          original(
+            "http://127.0.0.1:" + s.address().port + "/api/pay/webhook",
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-razorpay-signature": signature,
+              },
+              body,
+            },
+          );
+        assert.equal((await webhook("bad")).status, 403);
+        assert.equal(
+          (
+            await webhook(
+              createHmac("sha256", secret).update(body).digest("hex"),
+            )
+          ).status,
+          200,
+        );
         for (let i = 0; i < 2; i++)
           assert.equal((await api("pay/verify", verification)).paid, 13500);
         assert.equal(
@@ -317,6 +355,40 @@ test(
         );
       } finally {
         globalThis.fetch = original;
+      }
+      const transport = nodemailer.createTransport;
+      try {
+        let mailCode;
+        process.env.SMTP_URL = "smtp://example.invalid";
+        process.env.SMTP_FROM = "store@example.invalid";
+        nodemailer.createTransport = () => ({
+          sendMail: async (msg) => {
+            assert.equal(msg.to, identity.email);
+            mailCode = msg.text.match(/\d{6}/)[0];
+          },
+        });
+        await api("business", {
+          kind: "settings",
+          company: "QA",
+          address: "City",
+          terms: "Test",
+          gstin: "",
+          logo: "",
+          emailOtpEnabled: true,
+        });
+        await api("login", { ...identity, name: "Unknown" }, 400);
+        assert.equal((await api("login", identity)).mail, true);
+        await api("login", { ...identity, mailCode: "000000" }, 401);
+        assert.deepEqual(await api("login", { ...identity, mailCode }), {
+          verify: true,
+        });
+        const nextCode = new TOTP({
+          secret: Secret.fromBase32(enrollment.key),
+        }).generate({ timestamp: Date.now() + 30000 });
+        await api("login", { ...identity, mailCode, code: nextCode });
+        await api("login", { ...identity, mailCode }, 401);
+      } finally {
+        nodemailer.createTransport = transport;
       }
     } finally {
       s.close();
