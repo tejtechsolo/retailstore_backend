@@ -14,10 +14,9 @@
 - Configured tenant per server. Staff provisioning limited to super_admin. Password + mandatory TOTP, optional SMTP. Keep the designated owner in deployment configuration, never in public code.
 - Preserve atomic audit and movement writes. Only allowlisted fields may be logged. No credentials or one-time codes. Audit UI/export shows latest 500. Extend before/after coverage and add independent tamper protection and retention policy.
 ## Verification and remaining work
-- MongoDB replica CI passed on backend 21ecf2b including employee permissions, cross-tenant inventory rejection, stock competition, cancellation, category protections, customer duplication, supplier payments and simulated capture. Local unit tests pass without MongoDB.
-- Next production build and CSV/XLSX tests passed. Seven Chromium fixture tests passed on 5e94049. Account UI adds a further regression scenario. Browser tests use simulated API responses.
-- Before launch, test the combined stack with production-like infrastructure, authenticator enrollment on a phone, SMTP delivery and gateway test mode. Verify the configured owner privately. Review audit retention and access, recovery, invoice requirements, accessibility and deployment. Online payment requires configuration. Refund transfers remain external.
-- Future scope includes warehouse and lot tracking, packet price tiers, media uploads and ZIP matching, quotations, credit enforcement, partial returns, credit notes, delivery integrations, storefront accounts, wishlist, promotions and automated tenant provisioning. Never change existing demo or production data without approval.
+- Warehouse lots, pricing tiers, image upload, ZIP matching, quotations, partial returns, credit notes, shipment references, shopper accounts, saved items and promotions implemented. API tests passed on b9054e2 with disposable MongoDB, simulated SMTP and simulated gateway responses.
+- For release, check the latest Actions runs and the API reference pinned in the browser workflow. Verify enrollment with a phone and real email, payment test mode, external webhook routing, mobile accessibility, backups, audit retention, permissions and invoice compliance in staging. No production deployment.
+- Shipment booking and refund transfers remain external. Wishlist is specific to the browser. Credit alerts are advisory. Automated tenant provisioning is deferred. Never change existing demo or production data without approval.
 
 ## Replica CI
 Integration workflow targets development pushes with a disposable MongoDB 7 replica and no production secrets. Check run status before deployment.
@@ -42,3 +41,6 @@ Initial warehouse and image integration passed all 13 tests at 051c490. Added qu
 
 ## Shopper and pricing milestone
 Backend 01c2060 passed 14 checks including shipping and returns. New customer sessions use SMTP and an email challenge independent of staff access. History only links orders placed while signed in. Optional quantity thresholds apply to loose pieces and scheduled percent discounts apply to both piece and case prices in UTC. Staff manage prices with optimistic version checks. Verify SMTP in staging. Customer account sessions expire after one hour.
+
+## Dependency review
+Upgraded Mongoose and MongoDB driver after package audit. Local production dependency audit reported zero known findings. Validate the new driver with replica CI and the combined browser workflow before deployment.

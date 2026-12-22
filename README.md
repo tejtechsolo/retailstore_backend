@@ -7,3 +7,8 @@ Run node --test. Set TEST_REPLICA_URI only for an isolated disposable test clust
 
 ### Optional online checkout
 Leave all Razorpay variables empty to keep offline billing. Use test keys first. Configure the payment.captured webhook at /api/pay/webhook with its own secret and automatic capture. Keep credentials on the API server only. The order tracking key is private. Once payment starts the invoice cannot take manual payments. Reconcile abandoned attempts with the provider. Refunds are external. Only record a reference after confirming the transfer. Use a dedicated gateway account per deployment.
+
+### Staging checklist
+Use a separate database, tenant ID and secrets. Set optional SMTP variables only when ready to allow shopper email sign-in. Staff email verification has its own switch. The buyer session never authorizes staff routes. Use distinct HTTPS domains and databases per tenant. The API expects Next.js on the same host. At the public proxy, remove client-supplied forwarding headers, enforce request limits and apply per-client throttling. The API's built-in limits are shared behind a proxy.
+
+Verify checkout with a test SKU and stock count, issue a partial credit for sealed goods, and reconcile balances before opening orders. Set times for promotions using UTC. Keep the public image endpoint reachable. Uploaded files become public product images and are retained after replacement. Include media in database backups. Use a writable replica set with transactional support and test restoration into a separate environment. Retain the matching AUTH_SECRET outside the database backup.

@@ -13,7 +13,7 @@
     "express": "^5.1.0",
     "express-rate-limit": "^8.7.6",
     "helmet": "^8.0.0",
-    "mongoose": "^8.0.0",
+    "mongoose": "^9.13.6",
     "nodemailer": "^10.6.10",
     "otpauth": "^9.6.0",
     "qrcode": "^1.5.4",
