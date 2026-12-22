@@ -1,3 +1,4 @@
+import { creditNote } from "./services/credits.js";
 import {
   warehouses,
   available,
@@ -263,7 +264,15 @@ export function createApp(tenantId) {
     });
     ensure(o, "Unknown reference", 404);
     const { number, total, status, paid } = o.data;
-    res.json({ number, total, status, paid });
+    res.json({
+      number,
+      total: total - (o.data.credited || 0),
+      status,
+      paid,
+      shipment: o.data.shipment,
+      refund: o.data.refund,
+      refunded: o.data.refunded,
+    });
   });
   async function move(
     r,
@@ -320,7 +329,9 @@ export function createApp(tenantId) {
     const entries = manager
       ? await Entry.find({
           ...scope,
-          kind: { $in: ["customer", "supplier", "purchase", "order"] },
+          kind: {
+            $in: ["quotation", "customer", "supplier", "purchase", "order"],
+          },
         })
           .sort({ _id: -1 })
           .lean()
@@ -454,6 +465,53 @@ export function createApp(tenantId) {
         await audit(r, kind + ".save", kind, key, old?.data, data, session);
       };
 
+      if (b.kind === "quotation") {
+        const key = z.uuid().parse(b.reference);
+        ensure(
+          !(await Entry.exists({ ...scope, kind: "quotation", key }).session(
+            session,
+          )),
+          "Quotation already saved",
+          409,
+        );
+        const requested = z
+          .array(z.object({ sku: text, pieces: z.number(), cases: z.number() }))
+          .min(1)
+          .max(50)
+          .parse(b.lines);
+        const lines = [];
+        for (const line of requested) {
+          const p = await Product.findOne({
+            ...scope,
+            sku: line.sku,
+            archived: false,
+          }).session(session);
+          ensure(
+            p && !lines.some((l) => l.sku === line.sku),
+            "Choose distinct active products",
+          );
+          lines.push(quote({ ...p.toObject(), stock: available(p) }, line));
+        }
+        const validUntil = z.iso.date().parse(b.validUntil);
+        ensure(
+          validUntil >= new Date().toISOString().slice(0, 10),
+          "Choose a current or future date",
+        );
+        const { emailOtpEnabled, ...seller } = await settings();
+        return write("quotation", key, {
+          ...bill(lines, b.discount),
+          seller,
+          number: "QT-" + key.slice(0, 13).toUpperCase(),
+          name: text.parse(b.name),
+          contact: text.parse(b.contact),
+          address: text.parse(b.address),
+          date: new Date(),
+          validUntil,
+          status: "Quotation",
+          paid: 0,
+          interstate: z.boolean().parse(b.interstate),
+        });
+      }
       if (b.kind === "customer") {
         const data = z
           .object({
@@ -580,6 +638,47 @@ export function createApp(tenantId) {
         ensure(p, "Missing product");
         await move(r, p, old.pieces, "Receipt", item.id, session);
         data.status = "Received";
+      } else if (b.returnUnits !== undefined || b.status === "Returned") {
+        Object.assign(data, creditNote(old, b));
+        const note = data.notes.at(-1);
+        for (const part of note.items) {
+          const product = await Product.findOne({
+            ...scope,
+            sku: part.sku,
+          }).session(session);
+          ensure(product, "Missing product");
+          if (product.archived) {
+            product.archived = false;
+            await audit(
+              r,
+              "product.restore",
+              "product",
+              product.id,
+              { archived: true },
+              { archived: false },
+              session,
+            );
+          }
+          await move(
+            r,
+            product,
+            part.units,
+            "Return",
+            note.number,
+            session,
+            old.lines.find((l) => l.sku === part.sku).picks,
+            part.offset,
+          );
+        }
+      } else if (b.shipment !== undefined) {
+        ensure(
+          ["Confirmed", "Shipped"].includes(old.status),
+          "Confirm order before dispatch",
+        );
+        data.shipment = z
+          .object({ carrier: text, tracking: text })
+          .parse(b.shipment);
+        data.status = "Shipped";
       } else if (b.refundReference !== undefined) {
         gate(r);
         ensure(old.refund > 0, "No outstanding refund");
@@ -590,17 +689,19 @@ export function createApp(tenantId) {
         ensure(!old.gatewayOrder, "Online payment already started", 409);
         ensure(!["Cancelled", "Returned"].includes(old.status), "Order closed");
         data.paid += z.number().int().positive().parse(b.payment);
-        ensure(data.paid <= data.total, "Exceeds balance");
+        ensure(
+          data.paid <= data.total - (data.credited || 0),
+          "Exceeds balance",
+        );
       } else {
         const allowed = {
           Pending: ["Confirmed", "Cancelled"],
-          Confirmed: ["Shipped", "Cancelled"],
+          Confirmed: ["Cancelled"],
           Shipped: ["Delivered"],
-          Delivered: ["Returned"],
         };
         ensure(allowed[old.status]?.includes(b.status), "Invalid transition");
         data.status = b.status;
-        if (["Cancelled", "Returned"].includes(data.status)) {
+        if (data.status === "Cancelled") {
           for (const l of old.lines) {
             const p = await Product.findOne({ ...scope, sku: l.sku }).session(
               session,

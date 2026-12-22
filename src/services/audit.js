@@ -3,7 +3,22 @@ import { AuditEvent } from "../models/audit-event.js";
 const fields = {
   brand: ["name"],
   category: ["name"],
+  quotation: [
+    "lines",
+    "name",
+    "contact",
+    "address",
+    "discount",
+    "total",
+    "validUntil",
+    "number",
+    "tax",
+    "interstate",
+  ],
   order: [
+    "notes",
+    "credited",
+    "shipment",
     "lines",
     "total",
     "tax",

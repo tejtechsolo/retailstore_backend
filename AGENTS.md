@@ -36,3 +36,6 @@ Require the registered name on subsequent logins too. Atomically consume the cur
 
 ## Warehouse and media milestone
 Stock now includes unassigned units and warehouse lots. Sales use earliest unexpired batches first, then unassigned stock. Cancellation restores original allocations. Use lot actions for damage or expiry. Transfers retain batch and expiry. Image API validates and converts to WebP, scoped by tenant. Existing images remain stored for audit history. Added MongoDB tests for stale transfers, image validation and cancellation.
+
+## Returns and dispatch
+Initial warehouse and image integration passed all 13 tests at 051c490. Added quotations without reservations, staff-entered carrier references, and partial returns with cumulative prorated GST and credit notes. Return only inspected saleable goods. Partial returns require pending online captures to be resolved. Refund transfers and carrier booking remain external. Review GST treatment with the store accountant.

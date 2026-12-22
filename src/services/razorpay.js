@@ -107,6 +107,7 @@ export function payments(app, { scope, Entry, tx, audit, checkout }) {
       order = await Entry.findOne(filter);
     ensure(
       order &&
+        !order.data.notes?.length &&
         order.data.total > order.data.paid &&
         !["Cancelled", "Returned"].includes(order.data.status),
       "Order unavailable",

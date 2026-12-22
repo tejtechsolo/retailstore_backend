@@ -408,6 +408,43 @@ test(
       } finally {
         globalThis.fetch = original;
       }
+
+      await api("business", {
+        kind: "quotation",
+        reference: randomUUID(),
+        name: "QA",
+        contact: "buyer",
+        address: "City",
+        lines: [{ sku: "TEST", pieces: 7, cases: 0 }],
+        validUntil: "2099-01-01",
+        discount: 0,
+        interstate: false,
+      });
+      assert.equal((await current()).stock, 17);
+      const sold = async () =>
+        (await api("workspace")).entries.find(
+          (x) => x.kind === "order" && x.data.paymentId,
+        );
+      async function update(change, status = 200) {
+        const record = await sold();
+        await api(
+          "business",
+          { id: record._id, version: record.updatedAt, ...change },
+          status,
+        );
+      }
+      await update({ status: "Confirmed" });
+      await update({ shipment: { carrier: "Post", tracking: "ZX01" } });
+      assert.equal((await api("track", { key })).shipment.tracking, "ZX01");
+      await update({ status: "Delivered" });
+      await update({ returnUnits: 7, sku: "TEST", reason: "Unopened" });
+      assert.equal((await current()).stock, 24);
+      await update({ returnUnits: 25, sku: "TEST", reason: "Excess" }, 409);
+      await update({ status: "Returned" });
+      assert.equal((await current()).stock, 48);
+      assert.equal((await current()).lots[0].units, 12);
+      assert.equal((await sold()).data.refund, 13500);
+      await update({ status: "Returned" }, 400);
       const transport = nodemailer.createTransport;
       try {
         let mailCode;
