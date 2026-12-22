@@ -13,13 +13,11 @@
 - Connected Next.js workspace and shop to Express /api via rewrite. Products and archiving, SKU validation, XLSX/CSV create/update preview, inventory adjustments, history, suppliers and receiving, case/piece orders, tracking, payment ledger, return status, reports and browser-print invoice.
 - Configured tenant per server. Staff provisioning limited to super_admin. Password + mandatory TOTP, optional SMTP. Keep the designated owner in deployment configuration, never in public code.
 - Preserve atomic audit and movement writes. Only allowlisted fields may be logged. No credentials or one-time codes. Audit UI/export shows latest 500. Extend before/after coverage and add independent tamper protection and retention policy.
-## Verification
-- Backend 9 local tests passed. Replica-set integration test requires TEST_REPLICA_URI. Sandbox MongoDB failed to start. No successful database end-to-end verification yet.
-- Frontend production build and strict type check passed. Two XLSX/CSV parsing tests passed. Live browser/mobile, SMTP, phone enrollment and deployment pending.
-## Remaining
-- Verify replica-set transactions and concurrent stock, role isolation and recovery flows. Add CI and mobile accessibility tests.
-- Category/brand entities, real media upload and ZIP matching, packet tiers, batch/warehouse and damaged stock, expanded customer/credit management, supplier ledger, quotations, statutory invoice review, partial returns, credit notes, real refunds and payment/shipping integration.
-- Complete storefront customer accounts, wishlist and promotions, tenant provisioning and isolation tests. Reconcile existing demo data only with approval.
+## Verification and remaining work
+- MongoDB replica CI passed on backend 21ecf2b including employee permissions, cross-tenant inventory rejection, stock competition, cancellation, category protections, customer duplication, supplier payments and simulated capture. Local unit tests pass without MongoDB.
+- Next production build and CSV/XLSX tests passed. Seven Chromium fixture tests passed on 5e94049. Account UI adds a further regression scenario. Browser tests use simulated API responses.
+- Before launch, test the combined stack with production-like infrastructure, authenticator enrollment on a phone, SMTP delivery and gateway test mode. Verify the configured owner privately. Review audit retention and access, recovery, invoice requirements, accessibility and deployment. Online payment requires configuration. Refund transfers remain external.
+- Future scope includes warehouse and lot tracking, packet price tiers, media uploads and ZIP matching, quotations, credit enforcement, partial returns, credit notes, delivery integrations, storefront accounts, wishlist, promotions and automated tenant provisioning. Never change existing demo or production data without approval.
 
 ## Replica CI
 Integration workflow targets development pushes with a disposable MongoDB 7 replica and no production secrets. Check run status before deployment.
