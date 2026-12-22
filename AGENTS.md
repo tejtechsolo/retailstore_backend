@@ -26,3 +26,6 @@ Integration workflow targets development pushes with a disposable MongoDB 7 repl
 
 ## December 22 verification update
 MongoDB replica CI passed on 7d588e5, superseding the local database limitation above. Added damage, expiry, recovery and optional signed Razorpay checkout. Expanded CI to cover concurrent orders, employee revocation and simulated capture. Verify provider sandbox, webhook delivery, manual refund reconciliation and payment failure recovery before enabling live keys.
+
+## Catalog controls
+Implemented audited category and brand creation, rename across products, and deletion protection. Added API regression cases for catalog access and a second tenant's inventory. Labels entered in product imports still use free text. Partial refunds are deducted from late capture liabilities.

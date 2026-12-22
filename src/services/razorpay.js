@@ -62,7 +62,7 @@ export function credit(data, payment) {
     ...data,
     paid: data.total,
     paymentId: payment.id,
-    refund: closed ? data.total : data.refund,
+    refund: closed ? data.total - (data.refunded || 0) : data.refund,
   };
 }
 export function payments(app, { scope, Entry, tx, audit, checkout }) {

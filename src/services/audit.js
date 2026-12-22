@@ -1,6 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
 import { AuditEvent } from "../models/audit-event.js";
 const fields = {
+  brand: ["name"],
+  category: ["name"],
   order: [
     "lines",
     "total",

@@ -1,3 +1,4 @@
+import { classifications } from "./services/classification.js";
 import { payments, enabled } from "./services/razorpay.js";
 import express from "express";
 import helmet from "helmet";
@@ -287,6 +288,7 @@ export function createApp(tenantId) {
     ensure(r.actor, "Sign in required", 401);
     next();
   });
+  const listLabels = classifications(app, { Entry, scope, tx, audit, gate });
   app.get("/api/workspace", async (r, res) => {
     const { role, name } = r.actor,
       admin = admins.includes(role),
@@ -309,6 +311,7 @@ export function createApp(tenantId) {
       name,
       products,
       entries,
+      labels: admin ? await listLabels(products) : undefined,
       settings: root ? await settings() : undefined,
       mailReady: root && mailReady(),
       staff: root
@@ -511,8 +514,8 @@ export function createApp(tenantId) {
         data.status = "Received";
       } else if (b.refundReference !== undefined) {
         gate(r);
-        ensure(old.refund > 0 && !old.refunded, "No outstanding refund");
-        data.refunded = old.refund;
+        ensure(old.refund > 0, "No outstanding refund");
+        data.refunded = (old.refunded || 0) + old.refund;
         data.refund = 0;
         data.refundReference = text.parse(b.refundReference);
       } else if (b.payment !== undefined) {

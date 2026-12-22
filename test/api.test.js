@@ -1,3 +1,4 @@
+import { Product } from "../src/models/product.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import mongoose from "mongoose";
@@ -91,9 +92,40 @@ test(
         bulkCases: 5,
         stock: 48,
       };
+      const external = await Product.create({
+        ...item,
+        tenantId: new mongoose.Types.ObjectId(),
+      });
+      await api(
+        "stock",
+        {
+          id: external.id,
+          kind: "damage",
+          delta: -1,
+          reason: "Scope check",
+          reference: randomUUID(),
+        },
+        409,
+      );
+      assert.equal((await api("workspace")).products.length, 0);
       const batch = { mode: "create", rows: [item], commit: true };
       await api("products", batch);
       assert.equal((await api("products", batch)).errors.length, 1);
+
+      await api("classification", { kind: "brand", name: "House" });
+      await api("classification", { kind: "brand", name: "HOUSE" }, 409);
+      await api("classification", { kind: "brand", previous: "House" });
+      await api(
+        "classification",
+        { kind: "category", previous: "Snacks" },
+        409,
+      );
+      await api("classification", {
+        kind: "category",
+        previous: "Snacks",
+        name: "Savouries",
+      });
+      assert.equal((await api("workspace")).products[0].category, "Savouries");
       const order = {
         key: randomUUID(),
         name: "Buyer",
@@ -141,6 +173,7 @@ test(
       assert.equal(employee.entries.length, 0);
       assert.equal(employee.products[0].purchasePaise, undefined);
       await api("staff", {}, 403);
+      await api("classification", { kind: "brand", name: "Other" }, 403);
       await api("products", batch, 403);
       for (const [kind, delta] of [
         ["damage", -2],
