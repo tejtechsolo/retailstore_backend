@@ -12,11 +12,11 @@
 ## Development milestone (not deployed)
 - Connected Next.js workspace and shop to Express /api via rewrite. Products and archiving, SKU validation, XLSX/CSV create/update preview, inventory adjustments, history, suppliers and receiving, case/piece orders, tracking, payment ledger, return status, reports and browser-print invoice.
 - Configured tenant per server. Staff provisioning limited to super_admin. Password + mandatory TOTP, optional SMTP. Keep the designated owner in deployment configuration, never in public code.
-- Preserve atomic audit and movement writes. Only allowlisted fields may be logged. No credentials or one-time codes. Audit UI/export shows latest 500. Extend before/after coverage and add independent tamper protection and retention policy.
+- Preserve atomic audit and movement writes. Only allowlisted fields may be logged. No credentials or one-time codes. Audit UI supports cursor paging, export and before/after snapshots; new events form a signed chain. Keep independent checkpoints and define retention before release.
 ## Verification and remaining work
 - Warehouse lots, pricing tiers, image upload, ZIP matching, quotations, partial returns, credit notes, shipment references, shopper accounts, saved items and promotions implemented. API tests passed on b9054e2 with disposable MongoDB, simulated SMTP and simulated gateway responses.
 - For release, check the latest Actions runs and the API reference pinned in the browser workflow. Verify enrollment with a phone and real email, payment test mode, external webhook routing, mobile accessibility, backups, audit retention, permissions and invoice compliance in staging. No production deployment.
-- Shipment booking and refund transfers remain external. Wishlist is specific to the browser. Credit alerts are advisory. Automated tenant provisioning is deferred. Never change existing demo or production data without approval.
+- A signed courier-status adapter, opt-in gateway refunds, account wishlist, credit ceilings and private tenant setup CLI are implemented. Live carrier booking, provider onboarding, and automated multi-tenant control plane remain release prerequisites or future scope. Never change existing demo or production data without approval.
 
 ## Replica CI
 Integration workflow targets development pushes with a disposable MongoDB 7 replica and no production secrets. Check run status before deployment.
@@ -61,3 +61,6 @@ Signed-in shoppers have an account-scoped wishlist, separate from guest browser-
 The first replica runs caught a Mongoose strict embedded-document rollback error when simultaneous audit writes caused a retry. Transaction callbacks now use the MongoDB driver's withTransaction through a shared helper, recreating documents per attempt. Audit writes use the validated native collection insert. Verify concurrency and integrity with the next CI run.
 
 Driver-owned retries reached the end of the expanded replica regression; the tamper test had a variable-name typo after the first successful integrity verification. Corrected the fixture. Added read-only staging configuration checks, optional SMTP connect verification, and external signed audit checkpoints with rollback detection. Actual provisioning and production activation require the merchant's environment and credentials.
+
+## December 26 verified release candidate
+GitHub Actions run 51961548692 passed all 17 backend tests at a83e3f3, including the disposable MongoDB replica, concurrency, credit rules, quote conversion, refund reconciliation, signed audit verification and external checkpoint checks. Live environment activation and merchant-specific settings remain pending.
