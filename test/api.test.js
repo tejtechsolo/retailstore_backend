@@ -453,6 +453,47 @@ test(
       assert.equal((await current()).lots[0].units, 12);
       assert.equal((await sold()).data.refund, 13500);
       await update({ status: "Returned" }, 400);
+      // Refund is initiated only after explicit opt-in and under an admin session.
+      process.env.RAZORPAY_REFUNDS_ENABLED="true";
+      const captured=await sold();
+      const fetchBefore=globalThis.fetch;
+      let receipt, calls=0;
+      const remoteRefund=()=>({receipt,amount:13500,currency:"INR",id:"rfnd_QA",payment_id:"pay_QA",status:"processed"});
+      globalThis.fetch=(url,init)=>{
+        if(String(url).startsWith("https://api.razorpay.com/") && String(url).endsWith("/refund")){
+          calls++;
+          const body=JSON.parse(init.body);
+          assert.equal(init.headers["X-Refund-Idempotency"],body.receipt);
+          if (receipt) assert.equal(receipt,body.receipt);
+          receipt=body.receipt;
+          if(calls===1)throw Error("Response lost");
+          return Promise.resolve(Response.json(remoteRefund()));
+        }
+        return fetchBefore(url,init);
+      };
+      try {
+        await api("pay/refund",{id:captured._id,version:captured.updatedAt},500);
+        const pendingRefund=await sold();
+        assert.equal(pendingRefund.data.refund,13500);
+        assert.equal(pendingRefund.data.gatewayRefunds[0].receipt,receipt);
+        await api("business",{id:pendingRefund._id,version:pendingRefund.updatedAt,refundReference:"manual"},409);
+        await api("pay/refund",{id:captured._id,version:pendingRefund.updatedAt});
+        assert.equal((await sold()).data.refund,0);
+        assert.equal((await sold()).data.refunded,13500);
+        const duplicate=await sold();
+        await api("pay/refund",{id:duplicate._id,version:duplicate.updatedAt},409);
+        assert.equal(calls,2);
+      } finally {globalThis.fetch=fetchBefore}
+      const quotation = (await api("workspace")).entries.find(x=>x.kind==="quotation");
+      const conversion={kind:"convertQuotation",id:quotation._id,version:quotation.updatedAt,reference:randomUUID()};
+      const stockBefore=(await current()).stock;
+      await api("business",conversion);
+      assert.equal((await current()).stock,stockBefore-7);
+      await api("business",conversion,409);
+      const converted=(await api("workspace")).entries.find(x=>x.kind==="order"&&x.data.sourceQuotation===quotation.data.number);
+      assert.ok(converted);
+      await api("business",{id:converted._id,version:converted.updatedAt,status:"Cancelled"});
+      assert.equal((await current()).stock,stockBefore);
       const transport = nodemailer.createTransport;
       try {
         let mailCode;

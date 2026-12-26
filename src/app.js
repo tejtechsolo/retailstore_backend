@@ -1,3 +1,4 @@
+import {activeRefund,refundEnabled} from "./services/refunds.js";
 import { Deployment } from "./models/deployment.js";
 import { AuditHead } from "./models/audit-head.js";
 import { inspectChain, signingKey, genesis } from "./services/audit-integrity.js";
@@ -170,7 +171,7 @@ export function createApp(tenantId) {
     });
   });
   const checkout = rateLimit({ windowMs: 60000, limit: 25 });
-  payments(app, { scope, Entry, tx, audit, checkout });
+  payments(app, { scope, Entry, tx, audit, checkout, gate });
   app.post("/api/orders", checkout, async (r, res) => {
     const b = z
       .object({
@@ -389,6 +390,7 @@ export function createApp(tenantId) {
       labels: admin ? await listLabels(products) : undefined,
       settings: root ? await settings() : undefined,
       mailReady: root && mailReady(),
+      gatewayRefunds: admin && enabled() && refundEnabled(),
       staff: root
         ? await Staff.find(scope).select("name email role active credentialRevision")
         : [],
@@ -555,6 +557,31 @@ export function createApp(tenantId) {
           paid: 0,
           interstate: z.boolean().parse(b.interstate),
         });
+      }
+      if (b.kind === "convertQuotation") {
+        const quotation = await Entry.findOne({...scope,kind:"quotation",_id:oid.parse(b.id)}).session(session);
+        ensure(quotation && quotation.updatedAt.toISOString()===b.version && quotation.data.status==="Quotation","Quotation already converted or changed",409);
+        const old = quotation.data;
+        ensure(old.validUntil>=new Date().toISOString().slice(0,10),"Quotation expired",409);
+        const key=createHash("sha256").update(z.uuid().parse(b.reference)).digest("hex");
+        const lines=[];
+        for(const l of old.lines){
+          const p=await Product.findOne({...scope,sku:l.sku,archived:false}).session(session);
+          ensure(p,"Product unavailable",409);
+          const current=quote(rates(p.toObject()),l);
+          ensure(current.units===l.units,"Pack size changed. Create a new quotation.",409);
+          lines.push({...l,cost:current.cost,picks:await move(r,p,-l.units,"Quotation sale",key,session)});
+        }
+        const counter=await Entry.findOneAndUpdate({...scope,kind:"counter",key:"invoice"},{$inc:{"data.next":1}},{upsert:true,returnDocument:"after",session});
+        const number="SS-"+String(counter.data.next).padStart(6,"0");
+        const {validUntil,...details}=old;
+        const data={...details,lines,number,status:"Pending",paid:0,date:new Date(),sourceQuotation:old.number};
+        const [order]=await Entry.create([{...scope,kind:"order",key,data}],{session});
+        quotation.data={...old,status:"Converted",convertedOrder:number};
+        await quotation.save({session});
+        await audit(r,"quotation.convert","quotation",quotation.id,old,quotation.data,session);
+        await audit(r,"order.fromQuotation","order",order.id,null,data,session);
+        return;
       }
       if (b.kind === "customer") {
         const data = z
@@ -727,6 +754,7 @@ export function createApp(tenantId) {
         data.status = "Shipped";
       } else if (b.refundReference !== undefined) {
         gate(r);
+        ensure(!activeRefund(old),"Reconcile pending gateway refund first",409);
         ensure(old.refund > 0, "No outstanding refund");
         data.refunded = (old.refunded || 0) + old.refund;
         data.refund = 0;

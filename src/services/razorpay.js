@@ -1,3 +1,4 @@
+import {gatewayRefunds} from "./refunds.js";
 import { createHmac, timingSafeEqual, createHash } from "node:crypto";
 import { z } from "zod";
 import { ensure } from "../domain.js";
@@ -21,12 +22,12 @@ export function checkSignature(body, signature, secret) {
     403,
   );
 }
-async function gateway(path, payload) {
+async function gateway(path, payload, extra = {}) {
   const env = config();
   const response = await fetch("https://api.razorpay.com/v1/" + path, {
     method: payload ? "POST" : "GET",
     headers: {
-      "Content-Type": "application/json",
+      "Content-Type": "application/json", ...extra,
       Authorization:
         "Basic " +
         Buffer.from(
@@ -65,13 +66,14 @@ export function credit(data, payment) {
     refund: closed ? data.total - (data.refunded || 0) : data.refund,
   };
 }
-export function payments(app, { scope, Entry, tx, audit, checkout }) {
+export function payments(app, { scope, Entry, tx, audit, checkout, gate }) {
   const lookup = (key) => ({
     ...scope,
     kind: "order",
     key: createHash("sha256").update(z.uuid().parse(key)).digest("hex"),
   });
   const ready = () => ensure(enabled(), "Online payment unavailable", 503);
+  const settleRefund = gatewayRefunds(app,{scope,Entry,tx,audit,gate,gateway,ready});
   async function settle(r, payment) {
     return tx(async (session) => {
       const order = await Entry.findOne({
@@ -190,6 +192,11 @@ export function payments(app, { scope, Entry, tx, audit, checkout }) {
     );
     if (r.body.event === "payment.captured")
       await settle(r, r.body.payload.payment.entity);
+    if (["refund.created","refund.processed","refund.failed"].includes(r.body.event)) {
+      const refund = r.body.payload?.refund?.entity;
+      // Only operations carrying our UUID receipt are eligible.
+      if (refund && z.uuid().safeParse(refund.receipt).success) await settleRefund(r, refund);
+    }
     res.json({ ok: true });
   });
 }

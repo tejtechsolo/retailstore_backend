@@ -12,7 +12,7 @@ const fields = {
     "address",
     "discount",
     "total",
-    "validUntil",
+    "validUntil","status","convertedOrder",
     "number",
     "tax",
     "interstate",
@@ -30,7 +30,7 @@ const fields = {
     "discount",
     "interstate",
     "payment", "payments", "refunds",
-    "gatewayAmount",
+    "sourceQuotation","gatewayRefunds","gatewayAmount",
     "gatewayOrder",
     "paymentId",
     "refund",
@@ -91,13 +91,16 @@ export async function recordAudit(params) {
   // with the business mutation. Setup initializes it for each tenant.
   const head = await AuditHead.findOneAndUpdate(
     { tenantId }, { $inc: { sequence: 1 }, $setOnInsert: { digest: genesis } },
-    { upsert: true, new: true, session }
+    { upsert: true, returnDocument: "after", session }
   );
   const event = new AuditEvent({ tenantId, actorId, action, resourceType,
     resourceId, outcome, requestId, changes, sequence: head.sequence,
     previousDigest: head.digest });
   event.digest = auditDigest(event.toObject(), signingKey());
-  await event.save({ session });
+  await event.validate();
+  // Insert the validated, immutable record directly so the driver's transaction
+  // retries do not reset strict embedded Mongoose documents (audit changes).
+  await AuditEvent.collection.insertOne(event.toObject(), { session });
   await AuditHead.updateOne({ _id: head._id, sequence: head.sequence },
     { $set: { digest: event.digest } }, { session });
   return event;
