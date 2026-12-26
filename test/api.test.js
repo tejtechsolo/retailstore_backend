@@ -444,7 +444,15 @@ test(
       await update({ status: "Confirmed" });
       await update({ shipment: { carrier: "Post", tracking: "ZX01" } });
       assert.equal((await api("track", { key })).shipment.tracking, "ZX01");
-      await update({ status: "Delivered" });
+      process.env.SHIPMENT_WEBHOOK_SECRET=randomBytes(32).toString("hex");
+      const event={eventId:"carrier-qa-1",carrier:"Post",tracking:"ZX01",status:"Delivered",occurredAt:new Date().toISOString()};
+      const body=JSON.stringify(event);
+      const deliver=signature=>fetch("http://127.0.0.1:"+s.address().port+"/api/shipping/webhook",{method:"POST",headers:{"content-type":"application/json","x-shipment-signature":signature},body});
+      assert.equal((await deliver("bad")).status,403);
+      const signature=createHmac("sha256",process.env.SHIPMENT_WEBHOOK_SECRET).update(body).digest("hex");
+      assert.equal((await (await deliver(signature)).json()).applied,true);
+      assert.equal((await (await deliver(signature)).json()).duplicate,true);
+      assert.equal((await sold()).data.status,"Delivered");
       await update({ returnUnits: 7, sku: "TEST", reason: "Unopened" });
       assert.equal((await current()).stock, 24);
       await update({ returnUnits: 25, sku: "TEST", reason: "Excess" }, 409);
@@ -553,6 +561,10 @@ test(
         await api("customer/verify", { email, code: mailCode }, 401);
         await api("workspace", undefined, 401);
         assert.equal((await api("customer")).orders.length, 0);
+        assert.deepEqual((await api("customer/wishlist",{sku:"TEST",saved:true})).wishlist,["TEST"]);
+        assert.deepEqual((await api("customer")).wishlist,["TEST"]);
+        await api("customer/wishlist",{sku:"OTHER",saved:true},409);
+        assert.deepEqual((await api("customer/wishlist",{sku:"TEST",saved:false})).wishlist,[]);
         const discounted = {
           ...order,
           key: randomUUID(),

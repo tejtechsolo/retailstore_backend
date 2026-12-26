@@ -1,3 +1,4 @@
+import { runTransaction } from "./transactions.js";
 import mongoose from "mongoose";
 import { Product } from "../models/product.js";
 import { recordAudit } from "./audit.js";
@@ -40,7 +41,7 @@ export async function listProducts(actor) {
 export async function saveProduct(actor, data, id) {
   authorize(actor);
   const values = input(data);
-  return mongoose.connection.transaction(async (session) => {
+  return runTransaction(mongoose.connection, async (session) => {
     const before = id
       ? await Product.findOne({
           _id: id,
@@ -69,7 +70,7 @@ export async function saveProduct(actor, data, id) {
 }
 export async function archiveProduct(actor, id) {
   authorize(actor);
-  return mongoose.connection.transaction(async (session) => {
+  return runTransaction(mongoose.connection, async (session) => {
     const product = await Product.findOne({
       _id: id,
       tenantId: actor.tenantId,

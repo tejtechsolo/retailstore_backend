@@ -53,3 +53,9 @@ Upgraded Mongoose and MongoDB driver after package audit. Local production depen
 
 ## Sales and reconciliation
 Quotations convert atomically to an order once, preserving quoted rates and reserving current stock. A pack-size change or expiry requires a new quotation. Opt-in Razorpay refunds persist a request before making a network call, reuse the same receipt and idempotency key after a lost response, and reduce the liability only when the provider confirms processing. Pending gateway refunds block manual recording. Only super/tenant admins can initiate. Real provider test mode remains required.
+
+## Customer and courier integration
+Signed-in shoppers have an account-scoped wishlist, separate from guest browser-local saved items. Optional courier adapter accepts signed status updates only for previously assigned tracking references and deduplicates events. Booking and real carrier-specific adapters require the merchant's provider account.
+
+## Transaction retry correction
+The first replica runs caught a Mongoose strict embedded-document rollback error when simultaneous audit writes caused a retry. Transaction callbacks now use the MongoDB driver's withTransaction through a shared helper, recreating documents per attempt. Audit writes use the validated native collection insert. Verify concurrency and integrity with the next CI run.

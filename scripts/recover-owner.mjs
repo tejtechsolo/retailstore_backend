@@ -1,3 +1,4 @@
+import { runTransaction } from "../src/services/transactions.js";
 import "dotenv/config";
 import mongoose from "mongoose";
 import { Staff } from "../src/models/staff.js";
@@ -13,7 +14,7 @@ if (process.env.CONFIRM_OWNER_RECOVERY !== owner() ||
 await mongoose.connect(process.env.MONGODB_URI);
 try{
   await Promise.all([Staff,AuditHead,AuditEvent].map(model=>model.init()));
-  await mongoose.connection.transaction(async session=>{
+  await runTransaction(mongoose.connection, async session=>{
     const actor = await Staff.findOne({ tenantId:process.env.TENANT_ID, email:owner(), role:"super_admin", active:true }).session(session);
     if (!actor) throw Error("Configured owner not found");
     const before=actor.toObject();

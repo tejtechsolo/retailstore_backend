@@ -1,3 +1,4 @@
+import { runTransaction } from "./transactions.js";
 import { isDeepStrictEqual } from "node:util";
 import { AuditHead } from "../models/audit-head.js";
 import { auditDigest, genesis, signingKey } from "./audit-integrity.js";
@@ -41,6 +42,7 @@ const fields = {
   supplier: ["name", "code", "contact"],
   settings: ["company", "gstin", "address", "terms", "emailOtpEnabled", "logo"],
   purchase: ["supplier", "sku", "pieces", "cost", "status", "paid", "payments"],
+  wishlist:["items"],
   auth: [],
   import: [],
   product: [
@@ -82,7 +84,7 @@ export function auditChanges(resourceType, before, after) {
 }
 export async function recordAudit(params) {
   if (!params.session) {
-    return AuditEvent.db.transaction(session => recordAudit({ ...params, session }));
+    return runTransaction(AuditEvent.db, session => recordAudit({ ...params, session }));
   }
   const { tenantId, actorId, action, resourceType, resourceId, outcome,
     requestId, before, after, session } = params;
@@ -100,7 +102,7 @@ export async function recordAudit(params) {
   await event.validate();
   // Insert the validated, immutable record directly so the driver's transaction
   // retries do not reset strict embedded Mongoose documents (audit changes).
-  await AuditEvent.collection.insertOne(event.toObject(), { session });
+  await AuditEvent.collection.insertOne(event.toObject(), { session, ignoreUndefined:true });
   await AuditHead.updateOne({ _id: head._id, sequence: head.sequence },
     { $set: { digest: event.digest } }, { session });
   return event;

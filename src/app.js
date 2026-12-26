@@ -1,3 +1,5 @@
+import { runTransaction } from "./services/transactions.js";
+import { shipping } from "./services/shipping.js";
 import {activeRefund,refundEnabled} from "./services/refunds.js";
 import { Deployment } from "./models/deployment.js";
 import { AuditHead } from "./models/audit-head.js";
@@ -56,13 +58,11 @@ export async function setup(tenantId) {
   if (
     !(await Staff.exists({ tenantId, email: owner(), role: "super_admin" }))
   ) {
-    const actor = await provision(tenantId, {
-      name: process.env.ADMIN_NAME,
-      email: owner(),
-      password: process.env.INITIAL_PASSWORD,
-      role: "super_admin",
-    });
-    await mongoose.connection.transaction(async (session) => {
+    await runTransaction(mongoose.connection, async (session) => {
+      if (await Staff.exists({tenantId,email:owner(),role:"super_admin"}).session(session)) return;
+      const actor = await provision(tenantId, {
+        name:process.env.ADMIN_NAME, email:owner(),password:process.env.INITIAL_PASSWORD,role:"super_admin"
+      });
       await actor.save({ session });
       await recordAudit({
         tenantId,
@@ -110,7 +110,7 @@ export function createApp(tenantId) {
       after,
       session,
     });
-  const tx = (fn) => mongoose.connection.transaction(fn);
+  const tx = (fn) => runTransaction(mongoose.connection, fn);
   const gate = (r, roles = admins) =>
     ensure(r.actor && roles.includes(r.actor.role), "Access denied", 403);
   app.disable("x-powered-by");
@@ -125,7 +125,7 @@ export function createApp(tenantId) {
     express.json({
       limit: "1mb",
       verify: (req, res, buf) => {
-        if (req.path === "/api/pay/webhook") req.rawBody = buf;
+        if (["/api/pay/webhook","/api/shipping/webhook"].includes(req.path)) req.rawBody = buf;
       },
     }),
   );
@@ -136,7 +136,7 @@ export function createApp(tenantId) {
     if (
       r.method !== "GET" &&
       !(
-        r.originalUrl.split("?")[0] === "/api/pay/webhook" &&
+        ["/api/pay/webhook","/api/shipping/webhook"].includes(r.originalUrl.split("?")[0]) &&
         r.is("application/json")
       )
     )
@@ -172,6 +172,7 @@ export function createApp(tenantId) {
   });
   const checkout = rateLimit({ windowMs: 60000, limit: 25 });
   payments(app, { scope, Entry, tx, audit, checkout, gate });
+  shipping(app,{scope,Entry,tx,audit});
   app.post("/api/orders", checkout, async (r, res) => {
     const b = z
       .object({
@@ -751,6 +752,8 @@ export function createApp(tenantId) {
         data.shipment = z
           .object({ carrier: text, tracking: text })
           .parse(b.shipment);
+        ensure(!(await Entry.exists({...scope,kind:"order",_id:{$ne:item._id},"data.shipment.carrier":data.shipment.carrier,"data.shipment.tracking":data.shipment.tracking}).session(session)), "Tracking number already assigned to an order",409);
+        if (old.shipment?.carrier === data.shipment.carrier && old.shipment?.tracking === data.shipment.tracking) data.shipment = old.shipment;
         data.status = "Shipped";
       } else if (b.refundReference !== undefined) {
         gate(r);

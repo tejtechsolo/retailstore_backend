@@ -3,6 +3,7 @@ import nodemailer from "nodemailer";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import { ensure } from "../domain.js";
+import { Product } from "../models/product.js";
 import { mailReady } from "../auth.js";
 const hash = (s) =>
   createHmac("sha256", process.env.AUTH_SECRET)
@@ -115,6 +116,7 @@ export function shoppers(app, { Entry, scope, tx, audit }) {
     res.json({
       signedIn: true,
       email: buyer.data.email,
+      wishlist:buyer.data.wishlist||[],
       orders: orders.map(({ data: d }) => ({
         number: d.number,
         status: d.status,
@@ -124,6 +126,24 @@ export function shoppers(app, { Entry, scope, tx, audit }) {
         refund: d.refund,
       })),
     });
+  });
+  app.post("/api/customer/wishlist",async(r,res)=>{
+    const buyer=await find(r);
+    ensure(buyer,"Customer sign in required",401);
+    const {sku,saved}=z.object({sku:z.string().trim().min(1).max(80).toUpperCase(),saved:z.boolean()}).parse(r.body);
+    const wishlist=await tx(async session=>{
+      if(saved)ensure(await Product.exists({...scope,sku,archived:false}).session(session),"Product unavailable",409);
+      const current=await Entry.findOne({...scope,_id:buyer._id,kind:"buyer","data.token":hash(r.cookies.buyer),"data.expires":{$gt:new Date()}}).session(session);
+      ensure(current,"Customer sign in required",401);
+      const before=current.data.wishlist||[];
+      const next=saved?[...new Set([...before,sku])]:before.filter(x=>x!==sku);
+      ensure(next.length<=500,"Wishlist limit reached",409);
+      current.data={...current.data,wishlist:next};
+      await current.save({session});
+      await audit(r,"buyer.wishlist","wishlist",buyer.key,{items:before},{items:next},session);
+      return next;
+    });
+    res.json({wishlist});
   });
   app.post("/api/customer/logout", async (r, res) => {
     const buyer = await find(r);

@@ -1,3 +1,4 @@
+import { runTransaction } from "./transactions.js";
 import { loose } from "./lots.js";
 import { ensure } from "../domain.js";
 import { disposition } from "./disposition.js";
@@ -23,7 +24,7 @@ export async function adjustStock({
     !reference.trim()
   )
     throw new Error("Invalid adjustment");
-  return mongoose.connection.transaction(async (session) => {
+  return runTransaction(mongoose.connection, async (session) => {
     const product = await Product.findOne({
       _id: productId,
       tenantId,

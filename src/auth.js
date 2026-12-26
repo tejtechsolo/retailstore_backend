@@ -1,3 +1,4 @@
+import { runTransaction } from "./services/transactions.js";
 import {
   randomBytes,
   createHmac,
@@ -140,7 +141,7 @@ export function auth(app, tenantId, settings, audit) {
       ensure(delta !== null, "Invalid code", 401);
       const token = random(),
         step = Math.floor(time / 30000) + delta;
-      await Staff.db.transaction(async (session) => {
+      await runTransaction(Staff.db, async (session) => {
         const updated = await Staff.updateOne(
           {
             ...scope,
