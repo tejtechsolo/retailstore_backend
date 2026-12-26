@@ -36,10 +36,16 @@ const schema = new mongoose.Schema(
       default: [],
       immutable: true,
     },
+    sequence: { type: Number, immutable: true },
+    previousDigest: { type: String, immutable: true },
+    digest: { type: String, immutable: true },
     occurredAt: { type: Date, default: Date.now, immutable: true },
   },
   { strict: "throw", versionKey: false },
 );
 schema.index({ tenantId: 1, occurredAt: -1 });
 schema.index({ tenantId: 1, actorId: 1, occurredAt: -1 });
+schema.index({ tenantId: 1, sequence: 1 }, {
+  unique: true, partialFilterExpression: { sequence: { $exists: true } }
+});
 export const AuditEvent = mongoose.model("AuditEvent", schema);

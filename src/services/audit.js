@@ -1,4 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
+import { AuditHead } from "../models/audit-head.js";
+import { auditDigest, genesis, signingKey } from "./audit-integrity.js";
 import { AuditEvent } from "../models/audit-event.js";
 const fields = {
   brand: ["name"],
@@ -27,7 +29,7 @@ const fields = {
     "number",
     "discount",
     "interstate",
-    "payment",
+    "payment", "payments", "refunds",
     "gatewayAmount",
     "gatewayOrder",
     "paymentId",
@@ -35,7 +37,7 @@ const fields = {
     "refundReference",
     "refunded",
   ],
-  customer: ["name", "address", "limit", "contact"],
+  customer: ["name", "address", "limit", "contact", "enforceCredit"],
   supplier: ["name", "code", "contact"],
   settings: ["company", "gstin", "address", "terms", "emailOtpEnabled", "logo"],
   purchase: ["supplier", "sku", "pieces", "cost", "status", "paid", "payments"],
@@ -65,7 +67,7 @@ const fields = {
     "low",
     "archived",
   ],
-  staff: ["name", "role", "active"],
+  staff: ["name", "role", "active", "credentialRevision"],
   stock: ["productId", "delta", "reason", "reference"],
   security: ["emailOtpEnabled"],
 };
@@ -78,33 +80,25 @@ export function auditChanges(resourceType, before, after) {
     return isDeepStrictEqual(a, b) ? [] : [{ field, before: a, after: b }];
   });
 }
-export async function recordAudit({
-  tenantId,
-  actorId,
-  action,
-  resourceType,
-  resourceId,
-  outcome,
-  requestId,
-  before,
-  after,
-  session,
-}) {
+export async function recordAudit(params) {
+  if (!params.session) {
+    return AuditEvent.db.transaction(session => recordAudit({ ...params, session }));
+  }
+  const { tenantId, actorId, action, resourceType, resourceId, outcome,
+    requestId, before, after, session } = params;
   const changes = auditChanges(resourceType, before, after);
-  const [event] = await AuditEvent.create(
-    [
-      {
-        tenantId,
-        actorId,
-        action,
-        resourceType,
-        resourceId,
-        outcome,
-        requestId,
-        changes,
-      },
-    ],
-    { session },
+  // The head update serializes audit writers within the tenant and rolls back
+  // with the business mutation. Setup initializes it for each tenant.
+  const head = await AuditHead.findOneAndUpdate(
+    { tenantId }, { $inc: { sequence: 1 }, $setOnInsert: { digest: genesis } },
+    { upsert: true, new: true, session }
   );
+  const event = new AuditEvent({ tenantId, actorId, action, resourceType,
+    resourceId, outcome, requestId, changes, sequence: head.sequence,
+    previousDigest: head.digest });
+  event.digest = auditDigest(event.toObject(), signingKey());
+  await event.save({ session });
+  await AuditHead.updateOne({ _id: head._id, sequence: head.sequence },
+    { $set: { digest: event.digest } }, { session });
   return event;
 }

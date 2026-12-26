@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import nodemailer from "nodemailer";
+import { AuditEvent } from "../src/models/audit-event.js";
 import { Product } from "../src/models/product.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -76,6 +77,7 @@ test(
     }
     try {
       await setup(tenant);
+      await assert.rejects(setup(new mongoose.Types.ObjectId()), /Database belongs/);
       const enrollment = await api("login", identity);
       const code = new TOTP({
         secret: Secret.fromBase32(enrollment.key),
@@ -316,8 +318,14 @@ test(
         (x) => x.email === person.email,
       );
       await api("staff", { id: staff._id, role: "employee", active: false });
+      const resetPassword = randomBytes(24).toString("hex");
+      await api("staff/reset", {id:staff._id,password:resetPassword});
+      await api("staff", { id: staff._id, role:"employee",active:true });
       cookie = employeeCookie;
       await api("workspace", undefined, 401);
+      await api("login",person,401);
+      const renewed=await api("login",{...person,password:resetPassword});
+      assert.ok(renewed.key && renewed.key!==login.key);
       cookie = adminCookie;
       const keys = [randomUUID(), randomUUID()];
       const results = await Promise.all(
@@ -495,6 +503,7 @@ test(
         const offer = (await api("catalog")).products[0];
         assert.equal(offer.retailPaise, 450);
         assert.equal(offer.tiers[0].price, 360);
+        const refreshedAdminCookie=cookie;
         cookie = "";
         const email = identity.email;
         await api("customer/code", { email });
@@ -513,6 +522,32 @@ test(
         assert.equal((await api("customer")).orders[0].total, 2520);
         await api("customer/logout", {});
         assert.equal((await api("customer")).signedIn, false);
+        cookie = refreshedAdminCookie;
+        await api("business",{kind:"customer", name:"Buyer",contact:"test@example.invalid",address:"City",limit:3000,enforceCredit:true});
+        const pending = await api("orders",{...discounted,key:randomUUID()});
+        const rows = (await api("workspace")).entries.filter(e=>e.kind==="order"&&e.data.status==="Pending"&&e.data.total===2520);
+        assert.equal(rows.length,2);
+        for(const row of rows) await api("business",{id:row._id,version:row.updatedAt,status:"Confirmed"});
+        const ready = (await api("workspace")).entries.filter(e=>e.kind==="order"&&e.data.status==="Confirmed"&&e.data.total===2520);
+        const responses = await Promise.all(ready.map(row=>api("business",{id:row._id,version:row.updatedAt,shipment:{carrier:"Local",tracking:"SHIP-"+row._id}},[200,409])));
+        assert.equal(responses.filter(x=>x.ok).length,1);
+        const blocked=(await api("workspace")).entries.find(e=>e.kind==="order"&&e.data.status==="Confirmed"&&e.data.total===2520);
+        await api("business",{id:blocked._id,version:blocked.updatedAt,payment:2520,reference:"LOCAL-1"});
+        const paid=(await api("workspace")).entries.find(e=>e._id===blocked._id);
+        await api("business",{id:paid._id,version:paid.updatedAt,shipment:{carrier:"Local",tracking:"PAID"}});
+        const firstPage=await api("audit?limit=2");
+        assert.equal(firstPage.events.length,2);
+        assert.ok(firstPage.next);
+        const secondPage=await api("audit?limit=2&before="+firstPage.next);
+        assert.notEqual(firstPage.events[0]._id,secondPage.events[0]._id);
+        const verified=await api("audit/verify",{});
+        assert.equal(verified.valid,true,JSON.stringify(verified));
+        assert.ok(verified.checked>20);
+        const event=await AuditEvent.findOne({tenantId,sequence:1});
+        await AuditEvent.collection.updateOne({_id:event._id},{$set:{action:"tampered"}});
+        assert.equal((await api("audit/verify",{})).valid,false);
+        await AuditEvent.collection.updateOne({_id:event._id},{$set:{action:event.action}});
+        assert.equal((await api("audit/verify",{})).valid,true);
       } finally {
         nodemailer.createTransport = transport;
       }

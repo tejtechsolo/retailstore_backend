@@ -44,3 +44,9 @@ Backend 01c2060 passed 14 checks including shipping and returns. New customer se
 
 ## Dependency review
 Upgraded Mongoose and MongoDB driver after package audit. Local production dependency audit reported zero known findings. Validate the new driver with replica CI and the combined browser workflow before deployment.
+
+## December 26 release hardening
+- Added opt-in customer credit ceilings at staff dispatch; transaction-level locking serializes concurrent dispatches for one profile. Existing profiles remain advisory until enabled. Customer identity/contact must be verified by staff when approving shipments.
+- New signed audit events chain through a tenant-scoped head within the business transaction. Existing unsigned records remain legacy. Verify with the super-admin endpoint; export signed head checkpoints to independent storage. Protect AUDIT_SECRET and restore it with the database. The chain cannot detect a privileged attacker restoring a matching old database and head without an external checkpoint.
+- Added staff credential reset, offline owner recovery, immutable deployment tenant binding and private non-overwriting tenant configuration generation. Manual order receipts and refunds include payment references.
+- Local unit checks passed. Run disposable replica CI for persistence, concurrency and signed-chain verification. No live infrastructure, SMTP or gateway secrets used.

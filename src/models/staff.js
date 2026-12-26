@@ -22,6 +22,7 @@ const schema = new mongoose.Schema(
     active: { type: Boolean, default: true },
     passwordHash: { type: String, required: true, select: false },
     seed: { type: String, select: false },
+    credentialRevision: { type: Number, default: 0 },
     lastStep: { type: Number, default: 0 },
     sessionHash: { type: String, select: false },
     expires: Date,

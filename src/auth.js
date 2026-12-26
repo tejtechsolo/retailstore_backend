@@ -35,6 +35,19 @@ export async function provision(tenantId, { name, email, password, role }) {
     ).toString("hex"),
   });
 }
+// Reset both factors together, invalidating previously issued credentials.
+export async function replaceCredentials(actor, password, session) {
+  const seed = random();
+  actor.seed = seed;
+  actor.passwordHash = (await hash(z.string().min(14).max(128).parse(password), seed)).toString("hex");
+  actor.lastStep = 0;
+  actor.credentialRevision = (actor.credentialRevision || 0) + 1;
+  actor.sessionHash = undefined;
+  actor.expires = undefined;
+  actor.mailHash = undefined;
+  actor.mailUntil = undefined;
+  await actor.save({ session });
+}
 export function auth(app, tenantId, settings, audit) {
   const scope = { tenantId, active: true };
   app.use(async (req, res, next) => {
@@ -79,13 +92,14 @@ export function auth(app, tenantId, settings, audit) {
         if (!mailCode) {
           ensure(mailReady(), "Email unavailable", 503);
           const pin = String(randomInt(100000, 1000000));
-          await Staff.updateOne(
-            { _id: u.id, tenantId },
+          const challenge = await Staff.updateOne(
+            { _id: u.id, tenantId, active: true, seed: u.seed },
             {
               mailHash: digest(u.id + pin),
               mailUntil: new Date(Date.now() + 300000),
             },
           );
+          ensure(challenge.modifiedCount, "Credentials changed. Sign in again.", 401);
           await nodemailer.createTransport(env.SMTP_URL).sendMail({
             from: env.SMTP_FROM,
             to: u.email,
@@ -133,6 +147,7 @@ export function auth(app, tenantId, settings, audit) {
             _id: u.id,
             lastStep: { $lt: step },
             role: u.role,
+            seed: u.seed,
             ...(requireEmail
               ? { mailHash: u.mailHash, mailUntil: { $gt: new Date() } }
               : {}),

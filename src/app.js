@@ -1,3 +1,7 @@
+import { Deployment } from "./models/deployment.js";
+import { AuditHead } from "./models/audit-head.js";
+import { inspectChain, signingKey, genesis } from "./services/audit-integrity.js";
+import { enforceDispatch } from "./services/credit-policy.js";
 import { shoppers } from "./services/shopper.js";
 import { rates, prices, validateTiers } from "./services/pricing.js";
 import { creditNote } from "./services/credits.js";
@@ -25,7 +29,7 @@ import { StockMovement } from "./models/stock-movement.js";
 import { recordAudit } from "./services/audit.js";
 import { adjustStock } from "./services/inventory.js";
 import { archiveProduct } from "./services/products.js";
-import { auth, provision, owner, mailReady } from "./auth.js";
+import { auth, provision, owner, mailReady, replaceCredentials } from "./auth.js";
 import { bill, quote, ensure, text, image, preview } from "./domain.js";
 const Id = mongoose.Schema.Types.ObjectId;
 const book = new mongoose.Schema(
@@ -36,8 +40,18 @@ book.index({ tenantId: 1, kind: 1, key: 1 }, { unique: true });
 const Entry = mongoose.model("Entry", book);
 export async function setup(tenantId) {
   await Promise.all(
-    [Product, Staff, AuditEvent, Entry, StockMovement].map((m) => m.init()),
+    [Product, Staff, AuditEvent, AuditHead, Entry, StockMovement, Deployment].map((m) => m.init()),
   );
+  const bound = await Deployment.findById("store");
+  if (!bound) {
+    // Refuse to initialize a new tenant on a database containing another store.
+    for (const model of [Staff, Product, Entry, AuditEvent, StockMovement])
+      ensure(!(await model.exists({tenantId:{$ne:tenantId}})), "Database already belongs to another tenant", 409);
+    await Deployment.updateOne({_id:"store"},{$setOnInsert:{tenantId}},{upsert:true});
+  }
+  const deployment = await Deployment.findById("store");
+  ensure(String(deployment.tenantId) === String(tenantId),"Database belongs to another tenant",409);
+  await AuditHead.updateOne({ tenantId }, { $setOnInsert: { sequence: 0, digest: genesis } }, { upsert: true });
   if (
     !(await Staff.exists({ tenantId, email: owner(), role: "super_admin" }))
   ) {
@@ -328,6 +342,26 @@ export function createApp(tenantId) {
   prices(app, { scope, tx, audit, gate });
   warehouses(app, { scope, tx, audit });
   const listLabels = classifications(app, { Entry, scope, tx, audit, gate });
+  app.get("/api/audit", async (r,res) => {
+    gate(r);
+    const query = z.object({ before: oid.optional(), action: z.string().max(100).optional(),
+      limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(r.query);
+    const filter = { ...scope, ...(query.before ? { _id: { $lt: query.before } } : {}),
+      ...(query.action ? { action: query.action } : {}) };
+    const rows = await AuditEvent.find(filter).sort({ _id: -1 }).limit(query.limit + 1).lean();
+    res.json({ events: rows.slice(0,query.limit), next: rows.length > query.limit ? rows[query.limit-1]._id : null });
+  });
+  app.post("/api/audit/verify", async (r,res) => {
+    gate(r,["super_admin"]);
+    const result = await tx(async session => {
+      const head = await AuditHead.findOne(scope).session(session).lean();
+      const legacy = await AuditEvent.countDocuments({ ...scope, sequence: { $exists: false } }).session(session);
+      const cursor = AuditEvent.find({ ...scope, sequence: { $exists: true } }).sort({ sequence: 1 }).session(session).lean().cursor();
+      try { return await inspectChain(cursor,head,signingKey(),legacy); }
+      finally { await cursor.close(); }
+    });
+    res.json(result);
+  });
   app.get("/api/workspace", async (r, res) => {
     const { role, name } = r.actor,
       admin = admins.includes(role),
@@ -356,7 +390,7 @@ export function createApp(tenantId) {
       settings: root ? await settings() : undefined,
       mailReady: root && mailReady(),
       staff: root
-        ? await Staff.find(scope).select("name email role active")
+        ? await Staff.find(scope).select("name email role active credentialRevision")
         : [],
       events: admin
         ? await AuditEvent.find(scope).sort({ _id: -1 }).limit(500)
@@ -529,6 +563,7 @@ export function createApp(tenantId) {
             contact: text.toLowerCase(),
             address: text,
             limit: z.number().int().nonnegative().max(1e10),
+            enforceCredit: z.boolean().default(false),
           })
           .parse(b);
         const key = createHash("sha256").update(data.contact).digest("hex");
@@ -544,7 +579,7 @@ export function createApp(tenantId) {
           "Customer already exists or changed. Refresh first.",
           409,
         );
-        return write("customer", key, data);
+        return write("customer", key, { ...data, creditRevision: existing?.data.creditRevision || 0 });
       }
       if (b.kind === "supplier") {
         const data = z
@@ -685,6 +720,7 @@ export function createApp(tenantId) {
           ["Confirmed", "Shipped"].includes(old.status),
           "Confirm order before dispatch",
         );
+        if (old.status === "Confirmed") await enforceDispatch({ Entry, scope, order: old, id: item._id, session });
         data.shipment = z
           .object({ carrier: text, tracking: text })
           .parse(b.shipment);
@@ -695,10 +731,16 @@ export function createApp(tenantId) {
         data.refunded = (old.refunded || 0) + old.refund;
         data.refund = 0;
         data.refundReference = text.parse(b.refundReference);
+        ensure(!old.refunds?.some(x=>x.reference===data.refundReference), "Refund reference already recorded",409);
+        data.refunds = [...(old.refunds||[]),{reference:data.refundReference,amount:old.refund,date:new Date(),actor:r.actor.id}];
       } else if (b.payment !== undefined) {
         ensure(!old.gatewayOrder, "Online payment already started", 409);
         ensure(!["Cancelled", "Returned"].includes(old.status), "Order closed");
-        data.paid += z.number().int().positive().parse(b.payment);
+        const amount = z.number().int().positive().parse(b.payment);
+        const reference = text.parse(b.reference);
+        ensure(!old.payments?.some(x=>x.reference===reference),"Payment reference already recorded",409);
+        data.paid += amount;
+        data.payments = [...(old.payments||[]),{reference,amount,date:new Date(),actor:r.actor.id}];
         ensure(
           data.paid <= data.total - (data.credited || 0),
           "Exceeds balance",
@@ -747,6 +789,18 @@ export function createApp(tenantId) {
       );
     });
     res.json({ ok: true });
+  });
+  app.post("/api/staff/reset", async (r,res) => {
+    gate(r, ["super_admin"]);
+    const { id, password } = z.object({ id: oid, password: z.string().min(14).max(128) }).parse(r.body);
+    await tx(async session => {
+      const actor = await Staff.findOne({ ...scope, _id: id, role: { $ne: "super_admin" } }).session(session);
+      ensure(actor && actor.email !== owner(), "Protected account", 403);
+      const old = actor.toObject();
+      await replaceCredentials(actor,password,session);
+      await audit(r,"staff.credentials.reset","staff",actor.id,old,actor.toObject(),session);
+    });
+    res.json({ok:true});
   });
   app.post("/api/staff", async (r, res) => {
     gate(r, ["super_admin"]);
