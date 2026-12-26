@@ -1,3 +1,7 @@
+import {spawnSync} from "node:child_process";
+import {mkdtempSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 import sharp from "sharp";
 import nodemailer from "nodemailer";
 import { AuditEvent } from "../src/models/audit-event.js";
@@ -596,11 +600,27 @@ test(
         const verified=await api("audit/verify",{});
         assert.equal(verified.valid,true,JSON.stringify(verified));
         assert.ok(verified.checked>20);
-        const event=await AuditEvent.findOne({tenantId,sequence:1});
+        const event=await AuditEvent.findOne({tenantId:tenant,sequence:1});
         await AuditEvent.collection.updateOne({_id:event._id},{$set:{action:"tampered"}});
         assert.equal((await api("audit/verify",{})).valid,false);
         await AuditEvent.collection.updateOne({_id:event._id},{$set:{action:event.action}});
         assert.equal((await api("audit/verify",{})).valid,true);
+        const folder=mkdtempSync(join(tmpdir(),"audit-checkpoint-"));
+        try {
+          const uri=new URL(process.env.TEST_REPLICA_URI);
+          uri.pathname="/"+name;
+          const env={...process.env,MONGODB_URI:uri.toString(),TENANT_ID:String(tenant),WEB_ORIGIN:"http://127.0.0.1:3000",NODE_ENV:"development"};
+          const run=(script,...args)=>spawnSync(process.execPath,[script,...args],{env,encoding:"utf8"});
+          let result=run("scripts/preflight.mjs");
+          assert.equal(result.status,0,result.stderr);
+          result=run("scripts/audit-checkpoint.mjs",join(folder,"first.json"));
+          assert.equal(result.status,0,result.stderr);
+          result=run("scripts/audit-checkpoint.mjs",join(folder,"second.json"),join(folder,"first.json"));
+          assert.equal(result.status,0,result.stderr);
+          result=run("scripts/audit-checkpoint.mjs",join(folder,"first.json"));
+          assert.notEqual(result.status,0);
+        }finally{rmSync(folder,{recursive:true,force:true})}
+
       } finally {
         nodemailer.createTransport = transport;
       }

@@ -16,7 +16,7 @@ const values = { NODE_ENV: origin.protocol === "https:" ? "production" : "develo
   WEB_ORIGIN: origin.origin, MONGODB_URI: uri, PORT: z.coerce.number().int().min(1024).max(65535).parse(process.env.PORT || 4000),
   TENANT_ID: random(12), AUTH_SECRET: random(32), AUDIT_SECRET: random(32),
   SUPER_ADMIN_EMAIL: email, ADMIN_NAME: name, INITIAL_PASSWORD: random(24),
-  SMTP_URL: "", SMTP_FROM: "", RAZORPAY_KEY_ID: "", RAZORPAY_KEY_SECRET: "", RAZORPAY_WEBHOOK_SECRET: "",
+  SMTP_URL: "", SMTP_FROM: "", RAZORPAY_KEY_ID: "", RAZORPAY_KEY_SECRET: "", RAZORPAY_WEBHOOK_SECRET: "", RAZORPAY_REFUNDS_ENABLED: "false", SHIPMENT_WEBHOOK_SECRET: "",
 };
 // dotenv quotes preserve special characters. Reject quotes/newline instead of writing ambiguous values.
 for (const value of Object.values(values)) if (/["\r\n]/.test(String(value))) throw Error("Configuration contains unsupported characters");

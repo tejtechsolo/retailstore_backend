@@ -864,7 +864,7 @@ export function createApp(tenantId) {
     res.json({ ok: true });
   });
   app.use((err, r, res, next) => {
-    if (process.env.TEST_REPLICA_URI) console.error("Integration route",r.path,err.name,err.message,err.stack);
+    if (process.env.TEST_REPLICA_URI && process.env.NODE_ENV !== "production") console.error("Integration route", r.path, err.name, err.message);
     const status =
       err.code === 11000
         ? 409

@@ -59,3 +59,5 @@ Signed-in shoppers have an account-scoped wishlist, separate from guest browser-
 
 ## Transaction retry correction
 The first replica runs caught a Mongoose strict embedded-document rollback error when simultaneous audit writes caused a retry. Transaction callbacks now use the MongoDB driver's withTransaction through a shared helper, recreating documents per attempt. Audit writes use the validated native collection insert. Verify concurrency and integrity with the next CI run.
+
+Driver-owned retries reached the end of the expanded replica regression; the tamper test had a variable-name typo after the first successful integrity verification. Corrected the fixture. Added read-only staging configuration checks, optional SMTP connect verification, and external signed audit checkpoints with rollback detection. Actual provisioning and production activation require the merchant's environment and credentials.
