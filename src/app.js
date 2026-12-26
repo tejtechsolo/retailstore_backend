@@ -833,6 +833,7 @@ export function createApp(tenantId) {
     res.json({ ok: true });
   });
   app.use((err, r, res, next) => {
+    if (process.env.TEST_REPLICA_URI) console.error("Integration route",r.path,err.name,err.message,err.stack);
     const status =
       err.code === 11000
         ? 409
